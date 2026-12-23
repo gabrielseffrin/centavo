@@ -1,0 +1,179 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { View } from 'react-native';
+import { entradasAConfirmar, faturasDeAgora, regraDoCiclo, resumo as carregarResumo, type EntradaDoPeriodo } from '@/dados/panorama';
+import { rascunho } from '@/dados/rascunho';
+import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia } from '@/dominio/datas';
+import { formatarReais } from '@/dominio/dinheiro';
+import { acompanhar, descreverVencimento, pedeAtencao } from '@/dominio/investimento';
+import { somarDias } from '@/dominio/periodo';
+import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
+import { Barra, Botao, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
+import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
+import { espaco } from '@/ui/tema';
+
+const DIAS_ATE_LEMBRAR_DO_BACKUP = 30;
+
+export default function Resumo() {
+  const agora = hoje();
+  const [mes, setMes] = useState<Competencia | null>(null);
+  const [pendente, setPendente] = useState(rascunho.ler);
+  const faturas = useConsulta(async (r) => faturasDeAgora(r, agora, regraDoCiclo(await r.entradasFixas())), [agora]);
+  const resumo = useConsulta((r) => carregarResumo(r, mes, agora), [mes, agora]);
+  const aConfirmar = useConsulta((r) => entradasAConfirmar(r, agora), [agora]);
+  const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
+
+  const investimentos = useConsulta((r) => r.investimentos());
+
+  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup) return null;
+
+  const { regra, periodo, entra, sai, guardado, sobra, porCategoria, proximos } = resumo;
+  const novo = () => router.push('/lancamento');
+  const maiorCategoria = porCategoria[0]?.total ?? 0;
+  const temDados = sai !== 0 || investimentos.length > 0 || proximos.length > 0 || faturas.some((f) => f.total !== 0);
+  const lembrarDoBackup = temDados
+    && (!ultimoBackup.dia || diasEntre(ultimoBackup.dia, agora) > DIAS_ATE_LEMBRAR_DO_BACKUP);
+
+  return (
+    <Tela topo rodape={<Botao titulo="Lançar gasto" aoTocar={novo} />}>
+      {pendente ? (
+        <Cartela>
+          <Linha icone="create-outline" titulo="Lançamento em andamento"
+            detalhe={[pendente.descricao, pendente.valor > 0 ? formatarReais(pendente.valor) : ''].filter(Boolean).join(', ')} />
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+            <Botao titulo="Descartar" tipo="perigo" aoTocar={() => { rascunho.descartar(); setPendente(null); }} />
+            <Botao titulo="Continuar" tipo="vazado" aoTocar={() => { setPendente(null); novo(); }} />
+          </View>
+        </Cartela>
+      ) : null}
+
+      {aConfirmar.map((e) => <ConfirmarEntrada key={`${e.entrada.id}/${e.mes}`} prevista={e} />)}
+
+      {investimentos.map(({ id, nome, vencimento, registros }) =>
+        vencimento && pedeAtencao(vencimento, acompanhar(registros).valor, agora) ? (
+          <Cartela key={id}>
+            <Linha icone="calendar-outline" titulo={descreverVencimento(vencimento, agora)}
+              detalhe={`${nome}. Quando cair, registre o resgate.`} direita={<Icone nome="chevron-forward" />}
+              aoTocar={() => router.push({ pathname: '/investimento/[id]', params: { id } })} />
+          </Cartela>
+        ) : null)}
+
+      <Secao titulo="Cartões agora">
+        {faturas.length > 0
+          ? faturas.map((f) => <LinhaDeFatura key={`${f.cartao.id}/${f.competencia}`} fatura={f} hoje={agora} />)
+          : (
+            <Cartela style={{ paddingVertical: espaco.m }}>
+              <Texto>Cadastre seus cartões com o dia de fechamento e o de vencimento. O Centavo calcula em qual fatura cada compra entra.</Texto>
+              <Botao titulo="Cadastrar cartão" tipo="vazado" aoTocar={() => router.push('/meio/editar')} />
+            </Cartela>
+          )}
+      </Secao>
+
+      <View style={{ gap: espaco.p }}>
+        <SeletorDeMes
+          titulo={regra ? `Salário de ${nomeDoMes(periodo.mes)}` : mesPorExtenso(periodo.mes)}
+          detalhe={regra ? `${diaCurto(periodo.inicio)} a ${diaCurto(somarDias(periodo.fim, -1))}` : undefined}
+          aoVoltar={() => setMes(somarMeses(periodo.mes, -1))} aoAvancar={() => setMes(somarMeses(periodo.mes, 1))} />
+        {regra ? (
+          <>
+            <View style={{ alignItems: 'center' }}>
+              <Dinheiro tipo="destaque" valor={Math.abs(sobra)} cor={sobra < 0 ? 'alerta' : 'tinta'} adjustsFontSizeToFit numberOfLines={1} />
+              <Texto tipo="nota" cor="suave">{sobra < 0 ? 'faltam para cobrir o que já foi lançado' : 'sobram, com o que já foi lançado'}</Texto>
+            </View>
+            <Cartela>
+              <Conta rotulo={resumo.temPrevisao ? 'Entra (previsto)' : 'Entra'} valor={entra} />
+              <Conta rotulo="Sai em faturas e débito" valor={sai} />
+              {guardado !== 0 ? <Conta rotulo={rotuloDoGuardado(guardado)} valor={Math.abs(guardado)} /> : null}
+            </Cartela>
+          </>
+        ) : (
+          <>
+            <View style={{ alignItems: 'center' }}>
+              <Dinheiro tipo="destaque" valor={sai} adjustsFontSizeToFit numberOfLines={1} />
+              <Texto tipo="nota" cor="suave">a pagar no mês, somando faturas e débito</Texto>
+              {entra > 0 ? <Texto tipo="nota" cor="suave">{`entram ${formatarReais(entra)}`}</Texto> : null}
+              {guardado !== 0 ? <Texto tipo="nota" cor="suave">{`${rotuloDoGuardado(guardado).toLowerCase()}: ${formatarReais(Math.abs(guardado))}`}</Texto> : null}
+            </View>
+            <Cartela>
+              <Linha icone="calendar-outline" titulo="Quando cai o seu salário?" aoTocar={() => router.push('/entrada')}
+                detalhe="Com o dia e o valor, o Resumo mostra o que cada salário cobre e quanto sobra."
+                direita={<Icone nome="chevron-forward" />} />
+            </Cartela>
+          </>
+        )}
+      </View>
+
+      {porCategoria.length > 0 ? (
+        <Secao titulo="Por categoria">
+          <Cartela>
+            {porCategoria.map((c) => (
+              <View key={c.id ?? 'sem'} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
+                <Icone nome={c.icone} />
+                <View style={{ flex: 1, gap: 6 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Texto>{c.nome}</Texto>
+                    <Dinheiro valor={c.total} />
+                  </View>
+                  <Barra fracao={maiorCategoria > 0 ? c.total / maiorCategoria : 0} />
+                </View>
+              </View>
+            ))}
+          </Cartela>
+        </Secao>
+      ) : null}
+
+      {proximos.length > 0 ? (
+        <Secao titulo={regra ? 'Já comprometido dos próximos salários' : 'Já comprometido depois'}>
+          <Cartela>
+            {proximos.map((p) => <Conta key={p.mes} rotulo={mesPorExtenso(p.mes)} valor={p.total} />)}
+          </Cartela>
+        </Secao>
+      ) : null}
+
+      {lembrarDoBackup ? (
+        <Cartela>
+          <Linha icone="cloud-offline-outline" aoTocar={() => router.push('/backup')}
+            titulo={ultimoBackup.dia ? 'Seu backup tem mais de um mês' : 'Você ainda não tem backup'}
+            detalhe="Se perder este celular, só o backup traz seus dados de volta."
+            direita={<Icone nome="chevron-forward" />} />
+        </Cartela>
+      ) : null}
+    </Tela>
+  );
+}
+
+const rotuloDoGuardado = (guardado: number) => (guardado > 0 ? 'Foi para investimentos' : 'Voltou de investimentos');
+
+function Conta({ rotulo, valor }: { rotulo: string; valor: number }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: espaco.m, paddingVertical: 10 }}>
+      <Texto style={{ flex: 1 }}>{rotulo}</Texto>
+      <Dinheiro valor={valor} />
+    </View>
+  );
+}
+
+/** O previsto só vira lançamento quando você confirma, porque a data e o valor podem mudar. */
+function ConfirmarEntrada({ prevista }: { prevista: EntradaDoPeriodo }) {
+  const repo = useRepositorio();
+  const [ocupado, setOcupado] = useState(false);
+  const { entrada, mes, dia, valor } = prevista;
+
+  async function confirmar(ajustar: boolean) {
+    setOcupado(true);
+    const data = dia < hoje() ? dia : hoje();
+    const id = await repo.confirmarEntrada(entrada, mes, data);
+    if (ajustar) router.push({ pathname: '/lancamento', params: { id } });
+  }
+
+  return (
+    <Cartela>
+      <Linha icone="cash-outline" titulo={`${entrada.descricao} de ${diaCurto(dia)} já caiu?`}
+        detalhe={`${formatarReais(valor)} em ${entrada.meioNome}`} />
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+        <Botao titulo="Caiu diferente" tipo="vazado" aoTocar={() => confirmar(true)} desativado={ocupado} />
+        <Botao titulo="Caiu" tipo="vazado" aoTocar={() => confirmar(false)} desativado={ocupado} />
+      </View>
+    </Cartela>
+  );
+}
