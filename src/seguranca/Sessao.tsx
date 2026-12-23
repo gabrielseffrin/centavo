@@ -1,0 +1,107 @@
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState, View } from 'react-native';
+import type { Banco } from '@/dados/banco';
+import { Repositorio } from '@/dados/repositorio';
+import { limparBackupsTemporarios } from './backup';
+import { estadoDoCofre, type EstadoDoCofre } from './cofre';
+
+const INATIVIDADE_MS = 3 * 60 * 1000;
+
+type Sessao = {
+  fase: 'carregando' | EstadoDoCofre | 'aberto';
+  repo: Repositorio | null;
+  /** Muda a cada gravação, para as telas consultarem de novo. */
+  versao: number;
+  abrir(banco: Banco): void;
+  trancar(): Promise<void>;
+  /** Confere de novo o que existe no aparelho, depois de apagar tudo. */
+  reavaliar(): Promise<void>;
+};
+
+const Contexto = createContext<Sessao | null>(null);
+
+export function ProvedorDeSessao({ children }: { children: ReactNode }) {
+  const [fase, setFase] = useState<Sessao['fase']>('carregando');
+  const [repo, setRepo] = useState<Repositorio | null>(null);
+  const [versao, setVersao] = useState(0);
+  const repoAtual = useRef<Repositorio | null>(null);
+  const relogio = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const reavaliar = useCallback(() => estadoDoCofre().then(setFase), []);
+
+  const trancar = useCallback(async () => {
+    clearTimeout(relogio.current);
+    const aberto = repoAtual.current;
+    if (!aberto) return;
+    // As telas somem primeiro; o banco fecha quando a gravação em curso termina.
+    repoAtual.current = null;
+    setRepo(null);
+    setFase('carregando');
+    await aberto.fechar();
+    await reavaliar();
+  }, [reavaliar]);
+
+  const adiarTrava = useCallback(() => {
+    clearTimeout(relogio.current);
+    if (repoAtual.current) relogio.current = setTimeout(trancar, INATIVIDADE_MS);
+  }, [trancar]);
+
+  const abrir = useCallback((banco: Banco) => {
+    const novo = new Repositorio(banco, () => setVersao((v) => v + 1));
+    repoAtual.current = novo;
+    setRepo(novo);
+    setFase('aberto');
+    adiarTrava();
+    limparBackupsTemporarios();
+    // Se o usuário saiu enquanto o cofre abria, o evento de saída já passou.
+    setTimeout(() => {
+      if (AppState.currentState === 'background') void trancar();
+    }, 1000);
+  }, [adiarTrava, trancar]);
+
+  useEffect(() => {
+    void reavaliar();
+    const escuta = AppState.addEventListener('change', (estado) => {
+      if (estado === 'background') void trancar();
+    });
+    return () => escuta.remove();
+  }, [reavaliar, trancar]);
+
+  const valor = useMemo(() => ({ fase, repo, versao, abrir, trancar, reavaliar }), [fase, repo, versao, abrir, trancar, reavaliar]);
+  return (
+    <Contexto value={valor}>
+      <View style={{ flex: 1 }} onTouchStart={adiarTrava}>{children}</View>
+    </Contexto>
+  );
+}
+
+export function useSessao(): Sessao {
+  const sessao = use(Contexto);
+  if (!sessao) throw new Error('useSessao fora do ProvedorDeSessao');
+  return sessao;
+}
+
+export function useRepositorio(): Repositorio {
+  const { repo } = useSessao();
+  if (!repo) throw new Error('Tela aberta com o cofre trancado');
+  return repo;
+}
+
+/** Consulta o banco e repete a consulta quando algo é gravado. */
+export function useConsulta<T>(buscar: (repo: Repositorio) => Promise<T>, dependencias: unknown[] = []): T | undefined {
+  const { repo, versao } = useSessao();
+  const [resposta, setResposta] = useState<{ dados: T } | { erro: unknown }>();
+  useEffect(() => {
+    if (!repo) return;
+    let montado = true;
+    buscar(repo).then(
+      (dados) => montado && setResposta({ dados }),
+      (erro) => montado && setResposta({ erro }),
+    );
+    return () => { montado = false; };
+    // `buscar` é recriada a cada render; quem chama declara do que ela depende.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repo, versao, ...dependencias]);
+  if (resposta && 'erro' in resposta) throw resposta.erro;
+  return resposta?.dados;
+}
