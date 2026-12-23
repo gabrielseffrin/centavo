@@ -1,0 +1,61 @@
+# Centavo
+
+Controle financeiro pessoal para Android. Os dados ficam cifrados no aparelho: não há servidor, conta nem analytics, e a versão de uso diário é gerada sem permissão de internet.
+
+## Rodar
+
+Precisa do Node 24 (`.nvmrc`).
+
+| Comando | O que faz |
+| --- | --- |
+| `npm run android` | Compila e instala a versão de desenvolvimento, `Centavo (dev)`. Precisa de JDK 17 e Android SDK. |
+| `npm run expo-go` | Abre as telas no Expo Go, **sem criptografia** e com um aviso fixo. Só para dados e senha inventados. Fora da rede local: `npm run expo-go -- --tunnel ngrok`. |
+| `npm start` | Inicia o Metro para a versão de desenvolvimento já instalada. |
+| `npx eas-cli build -p android --profile pessoal` | Gera na nuvem da Expo o APK de uso diário. |
+| `npm test` | Roda os testes. Cofre e backup usam o programa `sqlcipher` (`sudo apt install sqlcipher`, ou `SQLCIPHER_BIN`); sem ele, são pulados. |
+| `npm run tipos` | Confere os tipos do app e dos testes. |
+
+As duas versões têm identificadores diferentes e não compartilham dados. Só a de desenvolvimento tem rede, para falar com o Metro.
+
+## Proteção dos dados
+
+- `centavo.db` guarda os lançamentos, cifrado com SQLCipher e uma chave aleatória de 256 bits.
+- `cofre.db` guarda só essa chave, cifrado com a senha do usuário (PBKDF2, 600 mil iterações) somada a um segredo do Android Keystore. Copiar os arquivos do aparelho não basta para testar senhas em outro lugar.
+- A biometria usa uma segunda cópia da chave no Keystore. O Android a invalida quando uma digital nova é cadastrada, e o PIN do celular não serve no lugar dela.
+- Depois de 5 senhas erradas, a espera cresce de 30 segundos até 1 hora.
+- O app tranca ao sair da tela e após 3 minutos sem toque. Prints e a miniatura nos apps recentes são bloqueados.
+- O modo sem criptografia só existe dentro do Expo Go e em desenvolvimento (`src/seguranca/modoDeTeste.ts`). O app instalado se recusa a abrir se o SQLCipher faltar.
+- O backup é cifrado só com a senha escolhida ao gerá-lo (1 milhão de iterações), para poder ser aberto em outro aparelho.
+
+O que isso não cobre: alguém com o app já aberto na mão, um aparelho comprometido por root ou malware, e o esquecimento da senha sem biometria nem backup.
+
+## Regras de fatura
+
+- A fatura é identificada pelo mês em que vence.
+- Compra no dia do fechamento entra na próxima fatura. O lançamento permite mover uma fatura para trás ou para frente.
+- A sobra de centavos do parcelamento vai para a primeira parcela.
+- Mudar os dias de um cartão não mexe em compras já lançadas.
+- Receita no crédito é estorno e abate a fatura.
+
+## Ciclo do salário
+
+- Com salário cadastrado, o Resumo vai de um pagamento ao seguinte; sem ele, usa o mês civil.
+- Cada gasto pesa no dia em que o dinheiro sai: o vencimento da fatura, ou a data da compra fora do crédito. Com salário no dia 5, fechamento no 2 e vencimento no 8, o salário do dia 5 paga a fatura que vence três dias depois.
+- O pagamento que cai em fim de semana pode ir para sexta, para segunda ou não mudar. Feriados não são considerados.
+- O salário é uma previsão até ser confirmado. A confirmação cria o lançamento, que pode ter outro valor ou data, e substitui a previsão daquele mês.
+- Com mais de uma entrada fixa, a primeira cadastrada define o ciclo.
+
+## Investimentos
+
+- O registro é manual: cofrinhos e CDBs, com aplicar, resgatar e atualizar valor. A Área do Investidor da B3 não mostra cofrinhos, por isso não há importação.
+- O valor atual e o rendimento não são gravados. Saem sempre do histórico, na ordem dos dias (e, no mesmo dia, na ordem do cadastro). Rendimento é o que vale hoje, mais o que foi resgatado, menos o que foi aplicado.
+- Aplicar e resgatar mexem na sobra do salário sem virar gasto nem receita. O que já estava investido no dia do cadastro não passa pelo Resumo, e por isso nada pode ser registrado antes desse dia.
+- O valor a informar é o líquido, para o imposto não aparecer como perda no resgate.
+- O Resumo avisa uma semana antes do vencimento, até o resgate ser registrado.
+
+## Pastas
+
+- `src/dominio`: regras puras de dinheiro, datas, faturas e senha.
+- `src/dados`: esquema, migrações e consultas.
+- `src/seguranca`: cofre, backup e sessão.
+- `src/app` e `src/ui`: telas (Expo Router) e componentes.
