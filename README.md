@@ -71,6 +71,11 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 - O salário é uma previsão até ser confirmado. A confirmação cria o lançamento, que pode ter outro valor ou data, e substitui a previsão daquele mês.
 - Com mais de uma entrada fixa, a primeira cadastrada define o ciclo.
 
+## Foto da nota
+
+- O texto é lido no próprio aparelho, pelo módulo `modules/leitor-de-nota`.
+- Um valor que não bate com o resto do papel (desconto, troco, parcelas) vira pergunta, não palpite.
+
 ## Investimentos
 
 - O registro é manual: cofrinhos e CDBs, com aplicar, resgatar e atualizar valor. A Área do Investidor da B3 não mostra cofrinhos, por isso não há importação.

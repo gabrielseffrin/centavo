@@ -9,13 +9,18 @@ const teste = process.env.APP_VARIANT === 'teste';
 const sufixo = desenvolvimento || teste ? process.env.APP_VARIANT : null;
 const projeto = '38f6010b-407a-4c28-a8d5-3ff5ab1529a6';
 
+// Já não é pedido (recordAudioAndroid: false, abaixo); o bloqueio garante que nenhum pacote o traga de volta.
+const NUNCA_USADAS = ['android.permission.RECORD_AUDIO'];
 const REDE = ['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'];
 const PERMISSOES_BLOQUEADAS = [
+  ...NUNCA_USADAS,
   ...(teste ? [] : REDE),
   'android.permission.ACCESS_WIFI_STATE',
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.WRITE_EXTERNAL_STORAGE',
+  'android.permission.READ_MEDIA_IMAGES',
   'android.permission.SYSTEM_ALERT_WINDOW',
+  'android.permission.VIBRATE',
 ];
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
@@ -32,7 +37,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: sufixo ? `app.centavo.${sufixo}` : 'app.centavo',
     // Sem isto o Android copia os dados do app para o Google Drive do usuário.
     allowBackup: false,
-    blockedPermissions: desenvolvimento ? [] : PERMISSOES_BLOQUEADAS,
+    blockedPermissions: desenvolvimento ? NUNCA_USADAS : PERMISSOES_BLOQUEADAS,
     adaptiveIcon: {
       backgroundColor: '#B4532A',
       foregroundImage: './assets/android-icon-foreground.png',
@@ -46,6 +51,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-secure-store',
     // O esquema exp+centavo só serve ao desenvolvimento; nas outras versões, dois apps responderiam por ele.
     ['expo-dev-client', { addGeneratedScheme: desenvolvimento }],
+    // Sem o leitor de códigos do Google. No Android, isto só vale com expo-camera em `buildFromSource` (package.json).
+    ['expo-camera', { recordAudioAndroid: false, barcodeScannerEnabled: false }],
+    './plugins/sem-telemetria',
     ...(teste ? [] : ['./plugins/sem-atualizador']),
     'expo-sharing',
     '@react-native-community/datetimepicker',

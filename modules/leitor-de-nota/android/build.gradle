@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.centavo.leitordenota'
+version = '1.0.0'
+
+android {
+  namespace "app.centavo.leitordenota"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    consumerProguardFiles "regras-do-r8.pro"
+  }
+}
+
+dependencies {
+  // Esta é a versão com o modelo embutido. A outra baixa o modelo pelo Google Play Services.
+  implementation 'com.google.mlkit:text-recognition:16.0.1'
+  implementation('com.google.android.gms:play-services-mlkit-text-recognition-common') {
+    version { strictly '19.1.0' }
+    because 'regras-do-r8.pro cita nomes internos desta versão'
+  }
+}
