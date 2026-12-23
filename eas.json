@@ -1,0 +1,15 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "base": { "node": "24.24.0", "distribution": "internal" },
+    "dev": {
+      "extends": "base",
+      "developmentClient": true,
+      "env": { "APP_VARIANT": "dev" }
+    },
+    "pessoal": {
+      "extends": "base",
+      "android": { "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a" }
+    }
+  }
+}

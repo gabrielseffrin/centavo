@@ -1,0 +1,53 @@
+# A nuvem da Expo usa este arquivo no lugar do .gitignore, por isso ele repete o conteúdo de lá.
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+/credentials.json
+/credentials/
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+
+# O que a compilação não usa. O histórico do Git leva nome e e-mail do autor.
+.git
+/.claude
+/AGENTS.md
+/README.md
+/testes
+/vitest.config.mts
+/eslint.config.js
