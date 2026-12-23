@@ -2,11 +2,13 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { descartarRascunhos } from '@/dados/rascunho';
+import { ehConvenio } from '@/dados/repositorio';
 import { diaCurto } from '@/dominio/datas';
 import { aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva, conferirSenha, desativarBiometria } from '@/seguranca/cofre';
 import { useConsulta, useSessao } from '@/seguranca/Sessao';
 import { confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, CampoDeSenha, Cartela, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { descreverConvenio } from '@/ui/descreverConvenio';
 import { espaco } from '@/ui/tema';
 
 type Pedido = 'biometria' | 'apagar';
@@ -16,6 +18,7 @@ export default function Ajustes() {
   const [biometria, setBiometria] = useState(false);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
+  const convenio = useConsulta(async (r) => (await r.meios()).find(ehConvenio) ?? null);
   useEffect(() => { void biometriaAtiva().then(setBiometria); }, []);
 
   async function mudarBiometria(ligar: boolean) {
@@ -54,6 +57,12 @@ export default function Ajustes() {
           <Linha icone="key-outline" titulo="Trocar senha" aoTocar={() => router.push('/senha')} direita={<Icone nome="chevron-forward" />} />
           <Linha icone="lock-closed-outline" titulo="Trancar agora"
             detalhe="O Centavo também tranca ao sair da tela e após 3 minutos parado." aoTocar={trancar} />
+        </Cartela>
+      </Secao>
+      <Secao titulo="Compras">
+        <Cartela>
+          <Linha icone="briefcase-outline" titulo="Convênio" aoTocar={() => router.push('/convenio')} direita={<Icone nome="chevron-forward" />}
+            detalhe={convenio ? descreverConvenio(convenio) : 'Desligado. Ligue se você compra com desconto em folha.'} />
         </Cartela>
       </Secao>
       <Secao titulo="Dados">

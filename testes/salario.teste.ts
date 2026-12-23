@@ -51,7 +51,7 @@ describe('salário dia 10, cartão fecha dia 7 e vence dia 13', () => {
     const banco = bancoEmMemoria();
     await migrar(banco);
     repo = new Repositorio(banco);
-    cartao = await repo.criarMeio('Itaú', 'credito', { diaFechamento: 7, diaVencimento: 13 });
+    cartao = await repo.criarMeio('Itaú', 'credito', { diaFechamento: 9, diaVencimento: 15 });
     conta = await repo.criarMeio('Conta', 'conta', null);
     await repo.criarEntradaFixa({ descricao: 'Salário', valor: 500000, ...dia10, meioId: conta });
   });
@@ -60,10 +60,10 @@ describe('salário dia 10, cartão fecha dia 7 e vence dia 13', () => {
   const gasto = (data: string, valor: number, meioId = cartao, parcelas = 1) =>
     repo.criarLancamento({ tipo: 'gasto', descricao: 'x', valor, data, meioId, categoriaId: 1, parcelas, ajusteFatura: 0 });
 
-  it('o salário de janeiro cobre a fatura que vence dia 13', async () => {
+  it('o salário de janeiro cobre a fatura que vence dia 15', async () => {
     await gasto('2026-12-22', 30000);
-    await gasto('2027-01-06', 20000);
-    await gasto('2027-01-07', 9900); // dia do fechamento: já é da fatura de fevereiro
+    await gasto('2027-01-08', 20000);
+    await gasto('2027-01-09', 9900); // dia do fechamento: já é da fatura de fevereiro
     await gasto('2027-01-20', 10000, conta);
     const janeiro = await resumo(repo, '2027-01', HOJE);
     expect(janeiro.periodo).toEqual({ mes: '2027-01', inicio: '2027-01-08', fim: '2027-02-10' });

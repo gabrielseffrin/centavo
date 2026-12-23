@@ -1,4 +1,5 @@
 import { competenciaDoDia, dateDeDia, diaDeDate, diaNoMes, somarMeses, type Competencia, type Dia } from './datas';
+import { faturaDaCompra } from './fatura';
 
 export type FimDeSemana = 'antecipa' | 'mantem' | 'adia';
 export type RegraDePagamento = { dia: number; fimDeSemana: FimDeSemana };
@@ -40,4 +41,22 @@ export function periodoDoDia(dia: Dia, regra: RegraDePagamento | null): Periodo 
 
 export function proximoPagamento(hoje: Dia, regra: RegraDePagamento): Dia {
   return periodoDoDia(hoje, regra).fim;
+}
+
+/** Um salário confirmado: o mês a que se refere e o dia em que caiu de verdade. */
+export type Recebido = { mes: Competencia; data: Dia };
+
+/**
+ * O mês do pagamento que desconta uma compra no convênio. A folha fecha como uma fatura; sem saber
+ * o dia, vale o primeiro pagamento depois da compra.
+ */
+export function mesDoDesconto(
+  data: Dia, salario: RegraDePagamento, diaFechamento: number | null, ajuste = 0, recebidos: Recebido[] = [],
+): Competencia {
+  const mes = diaFechamento === null
+    ? somarMeses(periodoDoDia(data, salario).mes, 1)
+    : faturaDaCompra(data, { diaFechamento, diaVencimento: salario.dia });
+  // O salário pode cair adiantado, e o que já está na conta não desconta uma compra feita depois.
+  const jaTinhaCaido = recebidos.some((r) => r.mes === mes && r.data <= data);
+  return somarMeses(mes, ajuste + (jaTinhaCaido ? 1 : 0));
 }

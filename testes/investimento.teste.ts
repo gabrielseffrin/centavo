@@ -87,11 +87,13 @@ describe('investimentos no banco', () => {
   const resgatar = (id: number, data: string, valor: number, total = false) => repo.registrar(id, { tipo: 'resgate', data, valor, total });
 
   it('chega a quem já usava o app sem mexer no que existe', async () => {
-    const conta = await repo.criarMeio('Conta', 'conta', null);
-    await banco.execAsync('DROP TABLE registros_de_investimento; DROP TABLE investimentos; PRAGMA user_version = 2;');
+    banco = bancoEmMemoria();
+    await migrar(banco, 2);
+    await banco.execAsync(`INSERT INTO meios (id, nome, tipo, criado_em) VALUES (7, 'Conta', 'conta', '2026-12-01')`);
     await migrar(banco);
+    repo = new Repositorio(banco);
     expect(await versaoDoBanco(banco)).toBe(VERSAO_DO_ESQUEMA);
-    expect((await repo.meios()).map((m) => m.id)).toEqual([conta]);
+    expect((await repo.meios()).map((m) => m.id)).toEqual([7]);
     expect(await repo.investimentos()).toEqual([]);
   });
 

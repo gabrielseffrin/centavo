@@ -62,6 +62,8 @@ describe('repositório', () => {
     await repo.editarMeio(itau, 'Itaú', { diaFechamento: 10, diaVencimento: 17 });
     await repo.editarLancamento(id, compra({ descricao: 'Nome novo', categoriaId: 2 }));
     expect(await repo.totalDaFatura(itau, '2027-01')).toBe(10000);
+    await repo.editarLancamento(id, compra({ valor: 12000 }));
+    expect(await repo.totalDaFatura(itau, '2027-01')).toBe(12000);
     await repo.editarLancamento(id, compra({ data: '2027-01-15' }));
     expect(await repo.totalDaFatura(itau, '2027-01')).toBe(0);
     expect(await repo.totalDaFatura(itau, '2027-02')).toBe(10000);

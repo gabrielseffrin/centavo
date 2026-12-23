@@ -27,10 +27,13 @@ export default function Resumo() {
 
   if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup) return null;
 
-  const { regra, periodo, entra, sai, guardado, sobra, porCategoria, proximos } = resumo;
+  const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, porCategoria, proximos } = resumo;
   const novo = () => router.push('/lancamento');
   const maiorCategoria = porCategoria[0]?.total ?? 0;
-  const temDados = sai !== 0 || investimentos.length > 0 || proximos.length > 0 || faturas.some((f) => f.total !== 0);
+  const temDados = porCategoria.length > 0 || investimentos.length > 0 || proximos.length > 0 || faturas.some((f) => f.total !== 0);
+  const foraDaConta = [
+    noVale > 0 ? `${formatarReais(noVale)} do vale` : '', noConvenio > 0 ? `${formatarReais(noConvenio)} do convênio` : '',
+  ].filter(Boolean).join(' e ');
   const lembrarDoBackup = temDados
     && (!ultimoBackup.dia || diasEntre(ultimoBackup.dia, agora) > DIAS_ATE_LEMBRAR_DO_BACKUP);
 
@@ -119,6 +122,7 @@ export default function Resumo() {
               </View>
             ))}
           </Cartela>
+          {foraDaConta ? <Texto tipo="nota" cor="suave">{`Desse total, ${foraDaConta} não saem da conta.`}</Texto> : null}
         </Secao>
       ) : null}
 
@@ -157,22 +161,23 @@ function Conta({ rotulo, valor }: { rotulo: string; valor: number }) {
 function ConfirmarEntrada({ prevista }: { prevista: EntradaDoPeriodo }) {
   const repo = useRepositorio();
   const [ocupado, setOcupado] = useState(false);
-  const { entrada, mes, dia, valor } = prevista;
+  const { entrada, mes, dia, valor, desconto } = prevista;
 
   async function confirmar(ajustar: boolean) {
     setOcupado(true);
     const data = dia < hoje() ? dia : hoje();
-    const id = await repo.confirmarEntrada(entrada, mes, data);
+    const id = await repo.confirmarEntrada(entrada, mes, data, valor);
     if (ajustar) router.push({ pathname: '/lancamento', params: { id } });
   }
 
   return (
     <Cartela>
       <Linha icone="cash-outline" titulo={`${entrada.descricao} de ${diaCurto(dia)} já caiu?`}
-        detalhe={`${formatarReais(valor)} em ${entrada.meioNome}`} />
+        detalhe={valor <= 0 ? 'O desconto do convênio cobre todo o valor. Confira as compras lançadas nele.'
+          : `${formatarReais(valor)} em ${entrada.meioNome}${desconto > 0 ? `, já sem ${formatarReais(desconto)} do convênio` : ''}`} />
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-        <Botao titulo="Caiu diferente" tipo="vazado" aoTocar={() => confirmar(true)} desativado={ocupado} />
-        <Botao titulo="Caiu" tipo="vazado" aoTocar={() => confirmar(false)} desativado={ocupado} />
+        <Botao titulo="Caiu diferente" tipo="vazado" aoTocar={() => confirmar(true)} desativado={ocupado || valor <= 0} />
+        <Botao titulo="Caiu" tipo="vazado" aoTocar={() => confirmar(false)} desativado={ocupado || valor <= 0} />
       </View>
     </Cartela>
   );

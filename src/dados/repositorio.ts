@@ -2,17 +2,29 @@ import { competenciaDoDia, diaCompleto, hoje, somarMeses, type Competencia, type
 import { dividirEmParcelas, type Centavos } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra, type Ciclo } from '@/dominio/fatura';
 import type { DadosDoRegistro, Registro, TipoDeInvestimento } from '@/dominio/investimento';
-import type { FimDeSemana, Periodo } from '@/dominio/periodo';
+import { diaDoPagamento, mesDoDesconto, type FimDeSemana, type Periodo, type Recebido, type RegraDePagamento } from '@/dominio/periodo';
 import type { Banco } from './banco';
 
-export type TipoDeMeio = 'credito' | 'conta' | 'dinheiro';
+export type TipoDeMeio = 'credito' | 'conta' | 'dinheiro' | 'vale' | 'convenio';
 export type TipoDeLancamento = 'gasto' | 'receita';
 
 export type Meio = { id: number; nome: string; criadoEm: Dia } & (
   | { tipo: 'credito'; ciclo: Ciclo }
-  | { tipo: 'conta' | 'dinheiro'; ciclo: null }
+  | { tipo: 'conta' | 'dinheiro' | 'vale'; ciclo: null }
+  | { tipo: 'convenio'; ciclo: null; desconto: Desconto }
 );
 export type Cartao = Extract<Meio, { tipo: 'credito' }>;
+export type Convenio = Extract<Meio, { tipo: 'convenio' }>;
+
+/** Como o convênio é descontado em folha. Cada pessoa responde isto em Ajustes. */
+export type Desconto = {
+  /** Falso quando a folha é de outra pessoa: a compra fica só no histórico. */
+  doMeuSalario: boolean;
+  /** Null enquanto não há salário cadastrado. */
+  entradaId: number | null;
+  /** O dia em que a empresa fecha a folha, se a pessoa souber. */
+  diaFechamento: number | null;
+};
 
 export type Categoria = { id: number; nome: string; icone: string; tipo: TipoDeLancamento };
 
@@ -51,15 +63,26 @@ export type DadosDaEntradaFixa = {
   fimDeSemana: FimDeSemana;
   meioId: number;
 };
-export type EntradaFixa = DadosDaEntradaFixa & { id: number; meioNome: string; criadoEm: Dia };
-export type EntradaRecebida = { entradaId: number; mes: Competencia; lancamentoId: number; valor: Centavos };
+export type EntradaFixa = DadosDaEntradaFixa & {
+  id: number; meioNome: string; meioTipo: TipoDeMeio; meioCriadoEm: Dia; criadoEm: Dia;
+};
+export type EntradaRecebida = Recebido & { entradaId: number; lancamentoId: number; valor: Centavos };
 
+export type TotalDaCategoria = { id: number | null; nome: string; icone: string; total: Centavos };
 export type MovimentoDoPeriodo = {
   sai: Centavos;
   /** Receitas que não vieram de uma entrada fixa. */
   entraAvulsa: Centavos;
-  porCategoria: { id: number | null; nome: string; icone: string; total: Centavos }[];
+  /** Gasto com o saldo do vale: aparece nas categorias, mas não sai do salário. */
+  noVale: Centavos;
+  porCategoria: TotalDaCategoria[];
 };
+/**
+ * A fatura ou, no convênio, o mês do salário em que uma parcela está. `descontadaEm` só existe se o
+ * salário que a pagou já foi removido.
+ */
+export type Cobranca = { entradaId: number | null; mes: Competencia; descontadaEm: Dia | null };
+export type DescontoEmFolha = TotalDaCategoria & Cobranca;
 
 export type DadosDoInvestimento = {
   nome: string;
@@ -74,19 +97,38 @@ export type JaInvestido = { valor: Centavos; aplicado: Centavos | null };
 type LinhaDeRegistro = Omit<Registro, 'total'> & { investimentoId: number; total: number };
 
 type LinhaDeMeio = {
-  id: number; nome: string; tipo: TipoDeMeio; criado_em: string;
+  id: number; nome: string; tipo: 'credito' | 'conta' | 'dinheiro'; criado_em: string;
   dia_fechamento: number | null; dia_vencimento: number | null;
+  modalidade: 'vale' | 'convenio' | null;
+  desconto: 'meu' | 'outro' | null; desconto_entrada_id: number | null; desconto_fechamento: number | null;
 };
 
-const paraMeio = (l: LinhaDeMeio): Meio =>
-  l.tipo === 'credito'
-    ? {
-        id: l.id, nome: l.nome, criadoEm: l.criado_em, tipo: 'credito',
-        ciclo: { diaFechamento: l.dia_fechamento!, diaVencimento: l.dia_vencimento! },
-      }
-    : { id: l.id, nome: l.nome, criadoEm: l.criado_em, tipo: l.tipo, ciclo: null };
+/** `dia` e `fimDeSemana` são do salário em que a parcela está, e nulos se ela não está em nenhum. */
+type ParcelaEmFolha = {
+  id: number; compra: number; numero: number; mes: Competencia; entradaId: number | null; paga: number;
+  dia: number | null; fimDeSemana: FimDeSemana; data: Dia; ajusteFatura: number;
+};
+
+function paraMeio(l: LinhaDeMeio): Meio {
+  const comum = { id: l.id, nome: l.nome, criadoEm: l.criado_em };
+  if (l.tipo === 'credito') {
+    return { ...comum, tipo: 'credito', ciclo: { diaFechamento: l.dia_fechamento!, diaVencimento: l.dia_vencimento! } };
+  }
+  if (l.modalidade === 'convenio') {
+    return {
+      ...comum, tipo: 'convenio', ciclo: null,
+      desconto: { doMeuSalario: l.desconto === 'meu', entradaId: l.desconto_entrada_id, diaFechamento: l.desconto_fechamento },
+    };
+  }
+  return { ...comum, tipo: l.modalidade ?? l.tipo, ciclo: null };
+}
 
 export const ehCartao = (meio: Meio): meio is Cartao => meio.tipo === 'credito';
+export const ehConvenio = (meio: Meio): meio is Convenio => meio.tipo === 'convenio';
+/** Onde o salário pode cair. */
+export const ehConta = (meio: Meio) => meio.tipo === 'conta' || meio.tipo === 'dinheiro';
+/** Só o que é cobrado depois pode ser dividido ou passar para o mês seguinte. */
+export const cobraDepois = (meio: Meio) => ehCartao(meio) || ehConvenio(meio);
 
 const SELECT_LANCAMENTO = `
   SELECT l.id, l.tipo, l.descricao, l.valor_centavos AS valor, l.data, l.meio_id AS meioId,
@@ -99,7 +141,9 @@ const SELECT_LANCAMENTO = `
 
 /** Receita no crédito é estorno: abate a fatura em vez de contar como dinheiro que entrou. */
 const VALOR_COM_SINAL = `CASE l.tipo WHEN 'receita' THEN -p.valor_centavos ELSE p.valor_centavos END`;
-const PESA_NA_SAIDA = `(l.tipo = 'gasto' OR m.tipo = 'credito')`;
+/** O vale tem saldo próprio, e o convênio já vem descontado do salário: nenhum dos dois sai da conta. */
+const PESA_NA_SAIDA = `(m.modalidade IS NULL AND (l.tipo = 'gasto' OR m.tipo = 'credito'))`;
+const GASTO_NO_VALE = `(m.modalidade IS 'vale' AND l.tipo = 'gasto')`;
 /** O dia em que o dinheiro se move: o vencimento da fatura ou, fora do crédito, a própria data. */
 const DIA_DO_DINHEIRO = `CASE m.tipo WHEN 'credito'
   THEN p.competencia || '-' || printf('%02d', MIN(m.dia_vencimento,
@@ -108,11 +152,19 @@ const DIA_DO_DINHEIRO = `CASE m.tipo WHEN 'credito'
 const PARCELAS_COM_MEIO = `FROM parcelas p
   JOIN lancamentos l ON l.id = p.lancamento_id
   JOIN meios m ON m.id = l.meio_id`;
+const CATEGORIA_COM_TOTAL = `c.id, COALESCE(c.nome, 'Sem categoria') AS nome,
+  COALESCE(c.icone, 'help-outline') AS icone, SUM(${VALOR_COM_SINAL}) AS total`;
 
 const SELECT_ENTRADA_FIXA = `
   SELECT e.id, e.descricao, e.valor_centavos AS valor, e.dia, e.fim_de_semana AS fimDeSemana,
-         e.meio_id AS meioId, m.nome AS meioNome, e.criado_em AS criadoEm
+         e.meio_id AS meioId, m.nome AS meioNome, COALESCE(m.modalidade, m.tipo) AS meioTipo,
+         m.criado_em AS meioCriadoEm, e.criado_em AS criadoEm
   FROM entradas_fixas e JOIN meios m ON m.id = e.meio_id`;
+
+/** O pagamento seguinte já veio. Mesmo que ninguém tenha confirmado este, ele não tem mais o que descontar. */
+const jaEncerrou = (mes: Competencia, salario: RegraDePagamento) => diaDoPagamento(somarMeses(mes, 1), salario) <= hoje();
+
+const ULTIMO_CONVENIO = `SELECT * FROM meios WHERE modalidade = 'convenio' ORDER BY arquivado, id DESC LIMIT 1`;
 
 export class Repositorio {
   private fila: Promise<unknown> = Promise.resolve();
@@ -151,7 +203,8 @@ export class Repositorio {
   async meios(): Promise<Meio[]> {
     const linhas = await this.banco.getAllAsync<LinhaDeMeio>(
       `SELECT * FROM meios WHERE arquivado = 0
-       ORDER BY CASE tipo WHEN 'credito' THEN 0 WHEN 'conta' THEN 1 ELSE 2 END, nome`, []);
+       ORDER BY CASE COALESCE(modalidade, tipo) WHEN 'credito' THEN 0 WHEN 'conta' THEN 1
+         WHEN 'vale' THEN 2 WHEN 'convenio' THEN 3 ELSE 4 END, nome`, []);
     return linhas.map(paraMeio);
   }
 
@@ -160,11 +213,19 @@ export class Repositorio {
     return linha && paraMeio(linha);
   }
 
-  criarMeio(nome: string, tipo: TipoDeMeio, ciclo: Ciclo | null): Promise<number> {
+  /** `saldo` é o que já havia no vale ao cadastrar. */
+  criarMeio(nome: string, tipo: Exclude<TipoDeMeio, 'convenio'>, ciclo: Ciclo | null, saldo: Centavos = 0): Promise<number> {
     return this.escrever(async (banco) => {
+      const vale = tipo === 'vale';
       const { lastInsertRowId } = await banco.runAsync(
-        `INSERT INTO meios (nome, tipo, dia_fechamento, dia_vencimento, criado_em) VALUES (?, ?, ?, ?, ?)`,
-        [nome, tipo, ciclo?.diaFechamento ?? null, ciclo?.diaVencimento ?? null, hoje()]);
+        `INSERT INTO meios (nome, tipo, modalidade, dia_fechamento, dia_vencimento, criado_em) VALUES (?, ?, ?, ?, ?, ?)`,
+        [nome, vale ? 'conta' : tipo, vale ? 'vale' : null, ciclo?.diaFechamento ?? null, ciclo?.diaVencimento ?? null, hoje()]);
+      if (vale && saldo > 0) {
+        await this.inserirLancamento(banco, {
+          tipo: 'receita', descricao: 'Saldo inicial', valor: saldo, data: hoje(), meioId: lastInsertRowId,
+          categoriaId: null, parcelas: 1, ajusteFatura: 0,
+        });
+      }
       return lastInsertRowId;
     });
   }
@@ -177,14 +238,82 @@ export class Repositorio {
     });
   }
 
-  /** Quem já tem lançamentos só sai das listas, para o histórico continuar certo. */
+  /** Quem já tem lançamentos só sai das listas, para o histórico continuar certo. O convênio guarda a configuração. */
   removerMeio(id: number): Promise<void> {
     return this.escrever(async (banco) => {
+      await banco.runAsync(
+        `DELETE FROM entradas_fixas WHERE meio_id IN (SELECT id FROM meios WHERE id = ? AND modalidade = 'vale')`, [id]);
       const uso = await banco.getFirstAsync(
         `SELECT 1 FROM lancamentos WHERE meio_id = ?1
-         UNION ALL SELECT 1 FROM entradas_fixas WHERE meio_id = ?1 LIMIT 1`, [id]);
+         UNION ALL SELECT 1 FROM entradas_fixas WHERE meio_id = ?1
+         UNION ALL SELECT 1 FROM meios WHERE id = ?1 AND modalidade = 'convenio' LIMIT 1`, [id]);
       await banco.runAsync(uso ? 'UPDATE meios SET arquivado = 1 WHERE id = ?' : 'DELETE FROM meios WHERE id = ?', [id]);
     });
+  }
+
+  /** O que resta em cada vale. O que veio antes do cadastro já está dentro do saldo inicial. */
+  saldosDosVales(): Promise<{ meioId: number; saldo: Centavos }[]> {
+    return this.banco.getAllAsync(
+      `SELECT m.id AS meioId,
+              COALESCE(SUM(CASE l.tipo WHEN 'receita' THEN l.valor_centavos ELSE -l.valor_centavos END), 0) AS saldo
+       FROM meios m LEFT JOIN lancamentos l ON l.meio_id = m.id AND l.data >= m.criado_em
+       WHERE m.modalidade = 'vale' GROUP BY m.id`, []);
+  }
+
+  /** O convênio em uso ou, se foi desligado, o último que houve. */
+  async convenio(): Promise<{ convenio: Convenio; ligado: boolean } | null> {
+    const linha = await this.banco.getFirstAsync<LinhaDeMeio & { arquivado: number }>(ULTIMO_CONVENIO, []);
+    const convenio = linha && paraMeio(linha);
+    return convenio && ehConvenio(convenio) ? { convenio, ligado: linha.arquivado === 0 } : null;
+  }
+
+  /**
+   * Há um convênio só. Desligar é o mesmo que remover o meio; ligar de novo traz de volta o que
+   * estava arquivado, com o histórico.
+   */
+  salvarConvenio(nome: string, { doMeuSalario, entradaId, diaFechamento }: Desconto): Promise<number> {
+    return this.escrever(async (banco) => {
+      const antes = await banco.getFirstAsync<LinhaDeMeio>(ULTIMO_CONVENIO, []);
+      const desconto = [doMeuSalario ? 'meu' : 'outro', doMeuSalario ? entradaId : null, diaFechamento];
+      if (!antes) {
+        const { lastInsertRowId } = await banco.runAsync(
+          `INSERT INTO meios (nome, tipo, modalidade, desconto, desconto_entrada_id, desconto_fechamento, criado_em)
+           VALUES (?, 'conta', 'convenio', ?, ?, ?, ?)`, [nome, ...desconto, hoje()]);
+        return lastInsertRowId;
+      }
+      await banco.runAsync(
+        `UPDATE meios SET nome = ?, desconto = ?, desconto_entrada_id = ?, desconto_fechamento = ?, arquivado = 0
+         WHERE id = ?`, [nome, ...desconto, antes.id]);
+      // Se o salário que pagava foi removido, as compras esperavam por este: nada do que ele já pagou as incluía.
+      await this.refazerDescontos(banco, antes.id, antes.desconto === 'meu' && antes.desconto_entrada_id === null);
+      return antes.id;
+    });
+  }
+
+  /** A regra nova vale para o que ainda vai ser descontado. O que já saiu de um salário recebido não volta. */
+  private async refazerDescontos(banco: Banco, meioId: number, esperavam = false): Promise<void> {
+    const linha = await banco.getFirstAsync<LinhaDeMeio>('SELECT * FROM meios WHERE id = ?', [meioId]);
+    const parcelas = await banco.getAllAsync<ParcelaEmFolha>(
+      `SELECT p.id, p.lancamento_id AS compra, p.numero, p.competencia AS mes, p.descontada_de AS entradaId,
+              e.dia, e.fim_de_semana AS fimDeSemana, l.data, l.ajuste_fatura AS ajusteFatura,
+              p.descontada_em IS NOT NULL OR EXISTS (SELECT 1 FROM lancamentos salario
+                WHERE salario.entrada_fixa_id = p.descontada_de AND salario.entrada_fixa_mes = p.competencia) AS paga
+       FROM parcelas p JOIN lancamentos l ON l.id = p.lancamento_id LEFT JOIN entradas_fixas e ON e.id = p.descontada_de
+       WHERE l.meio_id = ? ORDER BY p.lancamento_id, p.numero`, [meioId]);
+    const pagas = parcelas.filter((p) => p.paga);
+    const refeitas: Pick<ParcelaEmFolha, 'compra' | 'mes'>[] = [];
+    for (const { id, compra, numero, mes: estava, dia, fimDeSemana, data, ajusteFatura } of parcelas.filter((p) => !p.paga)) {
+      const { primeira, descontadaDe, recebidos } = await this.cobranca(banco, paraMeio(linha!), { data, ajusteFatura });
+      const esperava = esperavam || (dia !== null && !jaEncerrou(estava, { dia, fimDeSemana }));
+      // O que ainda era esperado não estava no salário que já caiu: sai do próximo. E cada parcela sai de um mês.
+      const naoCabe = (mes: Competencia) => (esperava && recebidos.some((r) => r.mes === mes))
+        || pagas.some((p) => p.compra === compra && p.entradaId === descontadaDe && p.mes === mes)
+        || refeitas.some((p) => p.compra === compra && p.mes === mes);
+      let mes = somarMeses(primeira, numero - 1);
+      while (naoCabe(mes)) mes = somarMeses(mes, 1);
+      refeitas.push({ compra, mes });
+      await banco.runAsync('UPDATE parcelas SET competencia = ?, descontada_de = ? WHERE id = ?', [mes, descontadaDe, id]);
+    }
   }
 
   // Categorias
@@ -242,7 +371,11 @@ export class Repositorio {
     return lastInsertRowId;
   }
 
-  editarLancamento(id: number, dados: DadosDoLancamento): Promise<void> {
+  /**
+   * `mudouOMes` recalcula mesmo com o ajuste igual: o cartão ou o convênio pode ter outra regra desde
+   * que a compra foi gravada.
+   */
+  editarLancamento(id: number, dados: DadosDoLancamento, mudouOMes = false): Promise<void> {
     return this.escrever(async (banco) => {
       const antes = await banco.getFirstAsync<Lancamento>(`${SELECT_LANCAMENTO} WHERE l.id = ?`, [id]);
       if (!antes) throw new Error('Este lançamento não existe mais.');
@@ -251,18 +384,39 @@ export class Repositorio {
            categoria_id = ?, quantidade_parcelas = ?, ajuste_fatura = ? WHERE id = ?`,
         [dados.tipo, dados.descricao, dados.valor, dados.data, dados.meioId, dados.categoriaId,
           dados.parcelas, dados.ajusteFatura, id]);
-      // Virou gasto ou estorno: deixa de ser o salário daquele mês.
+      // Virou gasto ou estorno, ou trocou a conta pelo vale: deixa de ser o salário daquele mês.
       await banco.runAsync(
         `UPDATE lancamentos SET entrada_fixa_id = NULL, entrada_fixa_mes = NULL
-         WHERE id = ? AND (tipo = 'gasto' OR meio_id IN (SELECT id FROM meios WHERE tipo = 'credito'))`, [id]);
-      // Corrigir só o nome ou a categoria não pode mexer em fatura já fechada.
-      const mudouACobranca = (['valor', 'data', 'meioId', 'parcelas', 'ajusteFatura'] as const)
+         WHERE id = ?1 AND (tipo = 'gasto'
+           OR meio_id IN (SELECT id FROM meios WHERE tipo = 'credito' OR modalidade = 'convenio')
+           OR (SELECT modalidade FROM meios WHERE id = meio_id) IS NOT
+              (SELECT m.modalidade FROM entradas_fixas e JOIN meios m ON m.id = e.meio_id WHERE e.id = entrada_fixa_id))`, [id]);
+      // Corrigir o nome, a categoria ou o valor não pode tirar a compra da fatura ou do salário em que está.
+      const mudouACobranca = mudouOMes || (['data', 'meioId', 'parcelas', 'ajusteFatura'] as const)
         .some((campo) => antes[campo] !== dados[campo]);
       if (mudouACobranca) {
         await banco.runAsync('DELETE FROM parcelas WHERE lancamento_id = ?', [id]);
         await this.gerarParcelas(banco, id, dados);
+      } else if (antes.valor !== dados.valor) {
+        for (const [i, valor] of dividirEmParcelas(dados.valor, dados.parcelas).entries()) {
+          await banco.runAsync('UPDATE parcelas SET valor_centavos = ? WHERE lancamento_id = ? AND numero = ?', [valor, id, i + 1]);
+        }
       }
+      if (antes.data !== dados.data) await this.passarParaOProximoSalario(banco, id);
     });
+  }
+
+  /** Um salário que na verdade caiu antes não podia descontar a compra feita depois dele. */
+  private async passarParaOProximoSalario(banco: Banco, salarioId: number): Promise<void> {
+    const compras = await banco.getAllAsync<Lancamento>(
+      `${SELECT_LANCAMENTO}
+       JOIN parcelas p ON p.lancamento_id = l.id AND p.numero = 1 AND p.descontada_de = m.desconto_entrada_id
+       JOIN lancamentos salario ON salario.entrada_fixa_id = p.descontada_de AND salario.entrada_fixa_mes = p.competencia
+       WHERE salario.id = ? AND l.data >= salario.data`, [salarioId]);
+    for (const compra of compras) {
+      await banco.runAsync('DELETE FROM parcelas WHERE lancamento_id = ?', [compra.id]);
+      await this.gerarParcelas(banco, compra.id, compra);
+    }
   }
 
   removerLancamento(id: number): Promise<void> {
@@ -275,15 +429,38 @@ export class Repositorio {
     const linha = await banco.getFirstAsync<LinhaDeMeio>('SELECT * FROM meios WHERE id = ?', [dados.meioId]);
     if (!linha) throw new Error('Escolha com o que você pagou.');
     const meio = paraMeio(linha);
-    if (!ehCartao(meio) && dados.parcelas !== 1) throw new Error('Só compras no crédito podem ser parceladas.');
-    const primeira = ehCartao(meio)
-      ? faturaDaCompra(dados.data, meio.ciclo, dados.ajusteFatura)
-      : competenciaDoDia(dados.data);
+    if (!cobraDepois(meio) && dados.parcelas !== 1) throw new Error('Só compras no crédito ou no convênio podem ser parceladas.');
+    const { primeira, descontadaDe } = await this.cobranca(banco, meio, dados);
     for (const [i, valor] of dividirEmParcelas(dados.valor, dados.parcelas).entries()) {
       await banco.runAsync(
-        'INSERT INTO parcelas (lancamento_id, numero, valor_centavos, competencia) VALUES (?, ?, ?, ?)',
-        [id, i + 1, valor, somarMeses(primeira, i)]);
+        'INSERT INTO parcelas (lancamento_id, numero, valor_centavos, competencia, descontada_de) VALUES (?, ?, ?, ?, ?)',
+        [id, i + 1, valor, somarMeses(primeira, i), descontadaDe]);
     }
+  }
+
+  /** Quando a primeira parcela pesa e, no convênio, em qual salário. */
+  private async cobranca(
+    banco: Banco, meio: Meio, { data, ajusteFatura }: Pick<DadosDoLancamento, 'data' | 'ajusteFatura'>,
+  ): Promise<{ primeira: Competencia; descontadaDe: number | null; recebidos: Recebido[] }> {
+    const semSalario = { descontadaDe: null, recebidos: [] };
+    if (ehCartao(meio)) return { primeira: faturaDaCompra(data, meio.ciclo, ajusteFatura), ...semSalario };
+    const salario = ehConvenio(meio) && meio.desconto.entradaId !== null
+      ? await banco.getFirstAsync<RegraDePagamento & { id: number }>(
+          'SELECT id, dia, fim_de_semana AS fimDeSemana FROM entradas_fixas WHERE id = ?', [meio.desconto.entradaId])
+      : null;
+    if (!ehConvenio(meio) || !salario) return { primeira: competenciaDoDia(data), ...semSalario };
+    const recebidos = await banco.getAllAsync<Recebido>(
+      'SELECT entrada_fixa_mes AS mes, data FROM lancamentos WHERE entrada_fixa_id = ?', [salario.id]);
+    const primeira = mesDoDesconto(data, salario, meio.desconto.diaFechamento, ajusteFatura, recebidos);
+    return { primeira, descontadaDe: salario.id, recebidos };
+  }
+
+  /** Onde está a primeira parcela de uma compra, que pode ter seguido uma regra já trocada. */
+  cobrancaGravada(lancamentoId: number): Promise<Cobranca | null> {
+    return this.banco.getFirstAsync<Cobranca>(
+      `SELECT p.descontada_de AS entradaId, p.competencia AS mes, p.descontada_em AS descontadaEm ${PARCELAS_COM_MEIO}
+       WHERE l.id = ? AND p.numero = 1
+         AND (m.tipo = 'credito' OR p.descontada_de IS NOT NULL OR p.descontada_em IS NOT NULL)`, [lancamentoId]);
   }
 
   // Faturas e resumo
@@ -329,18 +506,29 @@ export class Repositorio {
   async movimentoDoPeriodo({ inicio, fim }: Periodo): Promise<MovimentoDoPeriodo> {
     const noPeriodo = `${DIA_DO_DINHEIRO} >= ? AND ${DIA_DO_DINHEIRO} < ?`;
     const limites = [inicio, fim];
-    const totais = await this.banco.getFirstAsync<{ sai: number; entraAvulsa: number }>(
+    const totais = await this.banco.getFirstAsync<Omit<MovimentoDoPeriodo, 'porCategoria'>>(
       `SELECT COALESCE(SUM(CASE WHEN ${PESA_NA_SAIDA} THEN ${VALOR_COM_SINAL} ELSE 0 END), 0) AS sai,
-              COALESCE(SUM(CASE WHEN ${PESA_NA_SAIDA} OR l.entrada_fixa_id IS NOT NULL
-                THEN 0 ELSE p.valor_centavos END), 0) AS entraAvulsa
+              COALESCE(SUM(CASE WHEN ${PESA_NA_SAIDA} OR m.modalidade IS NOT NULL OR l.entrada_fixa_id IS NOT NULL
+                THEN 0 ELSE p.valor_centavos END), 0) AS entraAvulsa,
+              COALESCE(SUM(CASE WHEN ${GASTO_NO_VALE} THEN p.valor_centavos ELSE 0 END), 0) AS noVale
        ${PARCELAS_COM_MEIO} WHERE ${noPeriodo}`, limites);
-    const porCategoria = await this.banco.getAllAsync<MovimentoDoPeriodo['porCategoria'][number]>(
-      `SELECT c.id, COALESCE(c.nome, 'Sem categoria') AS nome,
-              COALESCE(c.icone, 'help-outline') AS icone, SUM(${VALOR_COM_SINAL}) AS total
+    const porCategoria = await this.banco.getAllAsync<TotalDaCategoria>(
+      `SELECT ${CATEGORIA_COM_TOTAL}
        ${PARCELAS_COM_MEIO} LEFT JOIN categorias c ON c.id = l.categoria_id
-       WHERE ${noPeriodo} AND ${PESA_NA_SAIDA}
-       GROUP BY c.id ORDER BY total DESC`, limites);
-    return { sai: totais?.sai ?? 0, entraAvulsa: totais?.entraAvulsa ?? 0, porCategoria };
+       WHERE ${noPeriodo} AND (${PESA_NA_SAIDA} OR ${GASTO_NO_VALE})
+       GROUP BY c.id`, limites);
+    return { sai: 0, entraAvulsa: 0, noVale: 0, ...totais, porCategoria };
+  }
+
+  /** Vale também para um convênio já desligado: o que foi comprado nele ainda será descontado. */
+  descontosEmFolha(): Promise<DescontoEmFolha[]> {
+    return this.banco.getAllAsync<DescontoEmFolha>(
+      `SELECT p.descontada_de AS entradaId, p.competencia AS mes, p.descontada_em AS descontadaEm, ${CATEGORIA_COM_TOTAL}
+       FROM parcelas p
+       JOIN lancamentos l ON l.id = p.lancamento_id
+       LEFT JOIN categorias c ON c.id = l.categoria_id
+       WHERE p.descontada_de IS NOT NULL OR p.descontada_em IS NOT NULL
+       GROUP BY 1, 2, 3, c.id`, []);
   }
 
   /** O que já está comprometido, principalmente parcelas, dia a dia a partir de uma data. */
@@ -367,6 +555,14 @@ export class Repositorio {
         `INSERT INTO entradas_fixas (descricao, valor_centavos, dia, fim_de_semana, meio_id, criado_em)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [dados.descricao, dados.valor, dados.dia, dados.fimDeSemana, dados.meioId, hoje()]);
+      // Quem configurou o convênio antes de ter salário esperava por este.
+      const semSalario = await banco.getAllAsync<{ id: number }>(
+        `SELECT id FROM meios WHERE desconto = 'meu' AND desconto_entrada_id IS NULL
+           AND (SELECT modalidade FROM meios WHERE id = ?) IS NULL`, [dados.meioId]);
+      for (const { id } of semSalario) {
+        await banco.runAsync('UPDATE meios SET desconto_entrada_id = ? WHERE id = ?', [lastInsertRowId, id]);
+        await this.refazerDescontos(banco, id);
+      }
       return lastInsertRowId;
     });
   }
@@ -378,28 +574,46 @@ export class Repositorio {
         `UPDATE entradas_fixas SET descricao = ?, valor_centavos = ?, dia = ?, fim_de_semana = ?, meio_id = ?
          WHERE id = ?`,
         [dados.descricao, dados.valor, dados.dia, dados.fimDeSemana, dados.meioId, id]);
+      // Com outro dia, a compra pode sair do salário de outro mês.
+      const convenios = await banco.getAllAsync<{ id: number }>('SELECT id FROM meios WHERE desconto_entrada_id = ?', [id]);
+      for (const convenio of convenios) await this.refazerDescontos(banco, convenio.id);
     });
   }
 
   removerEntradaFixa(id: number): Promise<void> {
     return this.escrever(async (banco) => {
+      await banco.runAsync(
+        `UPDATE parcelas SET descontada_em = (SELECT salario.data FROM lancamentos salario
+           WHERE salario.entrada_fixa_id = descontada_de AND salario.entrada_fixa_mes = competencia)
+         WHERE descontada_de = ?`, [id]);
+      // Um pagamento antigo, mesmo sem confirmação, também já descontou o que era dele.
+      const salario = await banco.getFirstAsync<RegraDePagamento>(
+        'SELECT dia, fim_de_semana AS fimDeSemana FROM entradas_fixas WHERE id = ?', [id]);
+      const abertos = await banco.getAllAsync<{ mes: Competencia }>(
+        'SELECT DISTINCT competencia AS mes FROM parcelas WHERE descontada_de = ? AND descontada_em IS NULL', [id]);
+      for (const { mes } of abertos.filter((a) => jaEncerrou(a.mes, salario!))) {
+        await banco.runAsync(
+          'UPDATE parcelas SET descontada_em = ? WHERE descontada_de = ? AND competencia = ? AND descontada_em IS NULL',
+          [diaDoPagamento(mes, salario!), id, mes]);
+      }
       await banco.runAsync('DELETE FROM entradas_fixas WHERE id = ?', [id]);
     });
   }
 
   entradasRecebidas(): Promise<EntradaRecebida[]> {
     return this.banco.getAllAsync<EntradaRecebida>(
-      `SELECT entrada_fixa_id AS entradaId, entrada_fixa_mes AS mes, id AS lancamentoId, valor_centavos AS valor
+      `SELECT entrada_fixa_id AS entradaId, entrada_fixa_mes AS mes, data, id AS lancamentoId, valor_centavos AS valor
        FROM lancamentos WHERE entrada_fixa_id IS NOT NULL`, []);
   }
 
   /** Transforma a previsão de um mês em lançamento. O índice único impede confirmar duas vezes. */
-  confirmarEntrada(entrada: EntradaFixa, mes: Competencia, data: Dia): Promise<number> {
+  confirmarEntrada(entrada: EntradaFixa, mes: Competencia, data: Dia, valor: Centavos = entrada.valor): Promise<number> {
     return this.escrever(async (banco) => {
       const categoria = await banco.getFirstAsync<{ id: number }>(
-        `SELECT id FROM categorias WHERE tipo = 'receita' ORDER BY nome = 'Salário' DESC, id LIMIT 1`, []);
+        `SELECT id FROM categorias WHERE tipo = 'receita' ORDER BY nome = ? DESC, id LIMIT 1`,
+        [entrada.meioTipo === 'vale' ? 'Outras receitas' : 'Salário']);
       return this.inserirLancamento(banco, {
-        tipo: 'receita', descricao: entrada.descricao, valor: entrada.valor, data, meioId: entrada.meioId,
+        tipo: 'receita', descricao: entrada.descricao, valor, data, meioId: entrada.meioId,
         categoriaId: categoria?.id ?? null, parcelas: 1, ajusteFatura: 0,
       }, { entradaId: entrada.id, mes });
     });

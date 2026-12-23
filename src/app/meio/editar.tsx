@@ -1,30 +1,39 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { ehCartao, type Meio, type TipoDeMeio } from '@/dados/repositorio';
+import { ehCartao, ehConvenio, type EntradaFixa, type Meio, type TipoDeMeio } from '@/dados/repositorio';
+import { diaCurto, hoje } from '@/dominio/datas';
 import { lerDiaDoMes } from '@/dominio/diaDoMes';
+import { formatarReais } from '@/dominio/dinheiro';
+import { proximoPagamento } from '@/dominio/periodo';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, Campo, Escolha, Tela, Texto } from '@/ui/basico';
+import { Botao, Campo, CampoDeReais, Cartela, Escolha, Icone, Linha, Tela, Texto } from '@/ui/basico';
 import { espaco } from '@/ui/tema';
+
+const EXEMPLOS = { credito: 'Itaú, Mercado Pago…', conta: 'Conta do banco', vale: 'Vale-alimentação', dinheiro: 'Carteira' } as const;
 
 export default function EditarMeio() {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const carregado = useConsulta(async (r) => ({ meio: id ? await r.meio(Number(id)) : null }), [id]);
+  const carregado = useConsulta(async (r) => {
+    const [meio, entradas] = await Promise.all([id ? r.meio(Number(id)) : null, r.entradasFixas()]);
+    return { meio, recarga: entradas.find((e) => e.meioTipo === 'vale' && e.meioId === meio?.id) ?? null };
+  }, [id]);
   return (
     <>
-      <Stack.Screen options={{ title: id ? 'Editar' : 'Novo cartão ou conta' }} />
-      {carregado ? <Formulario meio={carregado.meio} /> : null}
+      <Stack.Screen options={{ title: id ? 'Editar' : 'Novo cartão, conta ou vale' }} />
+      {carregado ? <Formulario {...carregado} /> : null}
     </>
   );
 }
 
-function Formulario({ meio }: { meio: Meio | null }) {
+function Formulario({ meio, recarga }: { meio: Meio | null; recarga: EntradaFixa | null }) {
   const repo = useRepositorio();
-  const [tipo, setTipo] = useState<TipoDeMeio>(meio?.tipo ?? 'credito');
+  const [tipo, setTipo] = useState<Exclude<TipoDeMeio, 'convenio'>>(meio && !ehConvenio(meio) ? meio.tipo : 'credito');
   const [nome, setNome] = useState(meio?.nome ?? '');
   const [fechamento, setFechamento] = useState(meio && ehCartao(meio) ? String(meio.ciclo.diaFechamento) : '');
   const [vencimento, setVencimento] = useState(meio && ehCartao(meio) ? String(meio.ciclo.diaVencimento) : '');
+  const [saldo, setSaldo] = useState(0);
   const [ocupado, setOcupado] = useState(false);
 
   const diaFechamento = lerDiaDoMes(fechamento);
@@ -37,7 +46,7 @@ function Formulario({ meio }: { meio: Meio | null }) {
     const ciclo = credito ? { diaFechamento: diaFechamento!, diaVencimento: diaVencimento! } : null;
     try {
       if (meio) await repo.editarMeio(meio.id, nome.trim(), ciclo);
-      else await repo.criarMeio(nome.trim(), tipo, ciclo);
+      else await repo.criarMeio(nome.trim(), tipo, ciclo, saldo);
       router.back();
     } catch (e) {
       avisar('Não foi possível salvar', mensagemDe(e));
@@ -58,11 +67,12 @@ function Formulario({ meio }: { meio: Meio | null }) {
         <Escolha valor={tipo} aoEscolher={setTipo} opcoes={[
           { valor: 'credito', rotulo: 'Cartão de crédito', icone: 'card-outline' },
           { valor: 'conta', rotulo: 'Conta', icone: 'business-outline' },
+          { valor: 'vale', rotulo: 'Vale', icone: 'ticket-outline' },
           { valor: 'dinheiro', rotulo: 'Dinheiro', icone: 'cash-outline' },
         ]} />
       )}
       <Campo rotulo="Nome" value={nome} onChangeText={setNome} maxLength={40}
-        placeholder={credito ? 'Itaú, Mercado Pago…' : tipo === 'conta' ? 'Conta do banco' : 'Carteira'} />
+        placeholder={EXEMPLOS[tipo]} />
       {credito ? (
         <View style={{ gap: espaco.m }}>
           <Campo rotulo="Dia em que a fatura fecha" value={fechamento} onChangeText={setFechamento} {...dia} />
@@ -71,6 +81,18 @@ function Formulario({ meio }: { meio: Meio | null }) {
             {meio ? 'Dias novos valem para as próximas compras. As já lançadas ficam na fatura em que estão.'
               : 'Os dois dias aparecem na fatura e no app do banco. Compras feitas no dia do fechamento entram na próxima fatura.'}
           </Texto>
+        </View>
+      ) : null}
+      {tipo === 'vale' ? (
+        <View style={{ gap: espaco.m }}>
+          {meio ? (
+            <Cartela>
+              <Linha icone="calendar-outline" titulo="Recarga mensal" direita={<Icone nome="chevron-forward" />}
+                detalhe={recarga ? `${formatarReais(recarga.valor)}, próxima em ${diaCurto(proximoPagamento(hoje(), recarga))}` : 'Informar o valor e o dia'}
+                aoTocar={() => router.push({ pathname: '/entrada', params: recarga ? { id: recarga.id } : { vale: meio.id } })} />
+            </Cartela>
+          ) : <CampoDeReais rotulo="Quanto tem nele hoje" valor={saldo} aoMudar={setSaldo} />}
+          <Texto tipo="nota" cor="suave">O vale tem saldo próprio. Os gastos aparecem por categoria e não diminuem a sobra do salário.</Texto>
         </View>
       ) : null}
       {meio ? <Botao titulo="Remover" tipo="perigo" aoTocar={remover} /> : null}

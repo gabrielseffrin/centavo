@@ -115,6 +115,19 @@ const MIGRACOES = [
   CREATE UNIQUE INDEX um_inicial_por_investimento ON registros_de_investimento (investimento_id)
     WHERE tipo = 'inicial';
   `,
+  `
+  -- Vale e convênio não saem da conta nem da fatura. Ficam ao lado de \`tipo\`, e não dentro dele,
+  -- porque mudar aquele CHECK obrigaria a recriar a tabela com os dados de quem já usa o app.
+  ALTER TABLE meios ADD COLUMN modalidade TEXT CHECK (modalidade IN ('vale', 'convenio'));
+  ALTER TABLE meios ADD COLUMN desconto TEXT CHECK (desconto IN ('meu', 'outro'));
+  ALTER TABLE meios ADD COLUMN desconto_entrada_id INTEGER REFERENCES entradas_fixas (id) ON DELETE SET NULL;
+  ALTER TABLE meios ADD COLUMN desconto_fechamento INTEGER CHECK (desconto_fechamento BETWEEN 1 AND 31);
+
+  -- O salário que paga esta parcela do convênio, no mês da competência.
+  ALTER TABLE parcelas ADD COLUMN descontada_de INTEGER REFERENCES entradas_fixas (id) ON DELETE SET NULL;
+  -- O dia em que saiu de um salário que a pessoa depois removeu. Sem isto, sairia também do próximo.
+  ALTER TABLE parcelas ADD COLUMN descontada_em TEXT;
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;
@@ -124,12 +137,13 @@ export async function versaoDoBanco(banco: Banco): Promise<number> {
   return linha?.user_version ?? 0;
 }
 
-export async function migrar(banco: Banco): Promise<void> {
+/** `ate` serve aos testes, para partir de um banco como o de uma versão antiga. */
+export async function migrar(banco: Banco, ate = VERSAO_DO_ESQUEMA): Promise<void> {
   const atual = await versaoDoBanco(banco);
   if (atual > VERSAO_DO_ESQUEMA) {
     throw new Error('Estes dados foram gravados por uma versão mais nova do Centavo. Atualize o app.');
   }
-  for (let versao = atual; versao < VERSAO_DO_ESQUEMA; versao++) {
+  for (let versao = atual; versao < ate; versao++) {
     await banco.withTransactionAsync(async () => {
       await banco.execAsync(MIGRACOES[versao]!);
       await banco.execAsync(`PRAGMA user_version = ${versao + 1}`);

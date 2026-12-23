@@ -148,10 +148,13 @@ export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desati
   );
 }
 
-export function BotaoDeIcone({ nome, rotulo, aoTocar }: { nome: string; rotulo: string; aoTocar: () => void }) {
+export function BotaoDeIcone({ nome, rotulo, aoTocar, desativado = false }: {
+  nome: string; rotulo: string; aoTocar: () => void; desativado?: boolean;
+}) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={rotulo} hitSlop={4} onPress={aoTocar}
-      style={({ pressed }) => [estilos.botaoDeIcone, { opacity: pressed ? 0.5 : 1 }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={rotulo} accessibilityState={{ disabled: desativado }}
+      hitSlop={4} onPress={aoTocar} disabled={desativado}
+      style={({ pressed }) => [estilos.botaoDeIcone, { opacity: desativado ? 0.3 : pressed ? 0.5 : 1 }]}>
       <Icone nome={nome} cor="tinta" />
     </Pressable>
   );

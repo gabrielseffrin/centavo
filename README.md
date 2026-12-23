@@ -47,6 +47,12 @@ cp .githooks/* .git/hooks/
 
 Com ela, o commit e o push param quando acham algo. Em `.git/termos-pessoais`, que nunca é enviado, dá para listar palavras suas, uma por linha. A trava não reconhece tudo: valores, datas e nomes fora da lista passam. Nos testes, use só papéis inventados, nunca uma nota real com o nome trocado.
 
+## Vale e convênio
+
+- O vale tem saldo próprio, que vale a partir do dia do cadastro. Compra com vale não mexe na fatura nem na sobra do salário.
+- O convênio é o que a empresa desconta em folha. Em Ajustes se escolhe se ele sai do próprio salário, e de qual, ou do de outra pessoa.
+- Do próprio salário, a compra diminui a previsão do mês em que será descontada. De outra pessoa, fica só no histórico.
+
 ## Ciclo do salário
 
 - Com salário cadastrado, o Resumo vai de um pagamento ao seguinte; sem ele, usa o mês civil.
