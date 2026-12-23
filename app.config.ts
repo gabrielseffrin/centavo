@@ -1,12 +1,17 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
-// A versão de uso diário é o padrão. A de desenvolvimento precisa ser pedida com
-// APP_VARIANT=dev, porque só ela pode ter acesso à rede (para falar com o Metro).
+// A versão de uso diário é o padrão e não tem acesso à rede. As outras duas precisam ser pedidas:
+// APP_VARIANT=dev usa a rede para falar com o Metro;
+// APP_VARIANT=teste é igual à de uso diário, mas separada dela e dos dados reais, e usa a rede só
+// para baixar as próprias atualizações da Expo.
 const desenvolvimento = process.env.APP_VARIANT === 'dev';
+const teste = process.env.APP_VARIANT === 'teste';
+const sufixo = desenvolvimento || teste ? process.env.APP_VARIANT : null;
+const projeto = '38f6010b-407a-4c28-a8d5-3ff5ab1529a6';
 
+const REDE = ['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'];
 const PERMISSOES_BLOQUEADAS = [
-  'android.permission.INTERNET',
-  'android.permission.ACCESS_NETWORK_STATE',
+  ...(teste ? [] : REDE),
   'android.permission.ACCESS_WIFI_STATE',
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.WRITE_EXTERNAL_STORAGE',
@@ -15,16 +20,16 @@ const PERMISSOES_BLOQUEADAS = [
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: desenvolvimento ? 'Centavo (dev)' : 'Centavo',
+  name: sufixo ? `Centavo (${sufixo})` : 'Centavo',
   slug: 'centavo',
-  scheme: desenvolvimento ? 'centavo-dev' : 'centavo',
+  scheme: sufixo ? `centavo-${sufixo}` : 'centavo',
   version: '0.1.0',
   orientation: 'portrait',
   platforms: ['android'],
   icon: './assets/icon.png',
   userInterfaceStyle: 'automatic',
   android: {
-    package: desenvolvimento ? 'app.centavo.dev' : 'app.centavo',
+    package: sufixo ? `app.centavo.${sufixo}` : 'app.centavo',
     // Sem isto o Android copia os dados do app para o Google Drive do usuário.
     allowBackup: false,
     blockedPermissions: desenvolvimento ? [] : PERMISSOES_BLOQUEADAS,
@@ -39,10 +44,18 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     ['expo-sqlite', { useSQLCipher: true, enableFTS: false }],
     'expo-secure-store',
+    // O esquema exp+centavo só serve ao desenvolvimento; nas outras versões, dois apps responderiam por ele.
+    ['expo-dev-client', { addGeneratedScheme: desenvolvimento }],
+    ...(teste ? [] : ['./plugins/sem-atualizador']),
     'expo-sharing',
     '@react-native-community/datetimepicker',
   ],
   experiments: { typedRoutes: true },
-  // Só identifica o projeto na nuvem de compilação da Expo; o app não fala com ela.
-  extra: { eas: { projectId: '38f6010b-407a-4c28-a8d5-3ff5ab1529a6' } },
+  // Ao abrir, o app de teste espera até 10 s para já entrar na versão nova. `fingerprint` impede que ele
+  // receba uma atualização que dependa de código nativo que não tem.
+  ...(teste
+    ? { runtimeVersion: { policy: 'fingerprint' as const }, updates: { url: `https://u.expo.dev/${projeto}`, fallbackToCacheTimeout: 10_000 } }
+    : { updates: { enabled: false } }),
+  // Só identifica o projeto na nuvem da Expo; o app de uso diário não fala com ela.
+  extra: { eas: { projectId: projeto } },
 });

@@ -10,6 +10,11 @@
     "pessoal": {
       "extends": "base",
       "android": { "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a" }
+    },
+    "teste": {
+      "extends": "pessoal",
+      "channel": "teste",
+      "env": { "APP_VARIANT": "teste" }
     }
   }
 }

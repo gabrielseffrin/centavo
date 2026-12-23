@@ -12,10 +12,11 @@ Precisa do Node 24 (`.nvmrc`).
 | `npm run expo-go` | Abre as telas no Expo Go, **sem criptografia** e com um aviso fixo. Só para dados e senha inventados. Fora da rede local: `npm run expo-go -- --tunnel ngrok`. |
 | `npm start` | Inicia o Metro para a versão de desenvolvimento já instalada. |
 | `npx eas-cli build -p android --profile pessoal` | Gera na nuvem da Expo o APK de uso diário. |
+| `npx eas-cli build -p android --profile teste` | Gera o `Centavo (teste)`, que recebe correções pela internet. |
 | `npm test` | Roda os testes. Cofre e backup usam o programa `sqlcipher` (`sudo apt install sqlcipher`, ou `SQLCIPHER_BIN`); sem ele, são pulados. |
 | `npm run tipos` | Confere os tipos do app e dos testes. |
 
-As duas versões têm identificadores diferentes e não compartilham dados. Só a de desenvolvimento tem rede, para falar com o Metro.
+As três versões têm identificadores diferentes e não compartilham dados. A de desenvolvimento tem rede para falar com o Metro, e a de teste, para se atualizar. A de uso diário não tem.
 
 ## Proteção dos dados
 
@@ -46,6 +47,15 @@ cp .githooks/* .git/hooks/
 ```
 
 Com ela, o commit e o push param quando acham algo. Em `.git/termos-pessoais`, que nunca é enviado, dá para listar palavras suas, uma por linha. A trava não reconhece tudo: valores, datas e nomes fora da lista passam. Nos testes, use só papéis inventados, nunca uma nota real com o nome trocado.
+
+Atualização do app de teste, também conferida antes de sair:
+
+```bash
+export APP_VARIANT=teste
+npx expo-updates runtimeversion:resolve --platform android   # tem de ser a mesma do APK instalado
+npx expo export --platform android && node ferramentas/sem-dados-pessoais.mjs dist
+npx eas-cli update --channel teste --environment preview --platform android --skip-bundler --input-dir dist
+```
 
 ## Vale e convênio
 

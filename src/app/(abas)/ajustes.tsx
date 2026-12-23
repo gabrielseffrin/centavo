@@ -6,6 +6,7 @@ import { ehConvenio } from '@/dados/repositorio';
 import { diaCurto } from '@/dominio/datas';
 import { aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva, conferirSenha, desativarBiometria } from '@/seguranca/cofre';
 import { useConsulta, useSessao } from '@/seguranca/Sessao';
+import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, CampoDeSenha, Cartela, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { descreverConvenio } from '@/ui/descreverConvenio';
@@ -74,6 +75,7 @@ export default function Ajustes() {
             detalhe="Também é o caminho para restaurar um backup por cima." />
         </Cartela>
       </Secao>
+      {VERSAO_DE_TESTE ? <Texto tipo="nota" cor="suave">{`App de teste, versão de ${VERSAO_DE_TESTE}. Ele baixa as novas ao abrir.`}</Texto> : null}
       {pedido ? <PedirSenha key={pedido} motivo={pedido} aoConfirmar={comSenha} aoCancelar={() => setPedido(null)} /> : null}
     </Tela>
   );
