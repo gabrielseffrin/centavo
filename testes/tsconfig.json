@@ -1,0 +1,20 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "@/*": [
+        "../src/*"
+      ]
+    }
+  },
+  "include": [
+    "**/*.ts",
+    "../vitest.config.mts",
+    "../src/dados/**/*.ts",
+    "../src/dominio/**/*.ts"
+  ],
+  "exclude": []
+}
