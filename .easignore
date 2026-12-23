@@ -49,5 +49,7 @@ yarn-error.*
 /AGENTS.md
 /README.md
 /testes
+/ferramentas
+/.githooks
 /vitest.config.mts
 /eslint.config.js

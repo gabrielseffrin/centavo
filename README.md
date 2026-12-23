@@ -37,6 +37,16 @@ O que isso não cobre: alguém com o app já aberto na mão, um aparelho comprom
 - Mudar os dias de um cartão não mexe em compras já lançadas.
 - Receita no crédito é estorno e abate a fatura.
 
+## Dados pessoais fora do repositório
+
+O código é público, e a Expo recebe uma parte dele. `ferramentas/sem-dados-pessoais.mjs` procura e-mail, telefone, CPF, CNPJ, chave de nota, cartão, senhas, caminhos deste computador, fotos, vídeos e bancos de dados. Cada cópia do repositório ativa a trava uma vez, e de novo se `.githooks` mudar:
+
+```bash
+cp .githooks/* .git/hooks/
+```
+
+Com ela, o commit e o push param quando acham algo. Em `.git/termos-pessoais`, que nunca é enviado, dá para listar palavras suas, uma por linha. A trava não reconhece tudo: valores, datas e nomes fora da lista passam. Nos testes, use só papéis inventados, nunca uma nota real com o nome trocado.
+
 ## Ciclo do salário
 
 - Com salário cadastrado, o Resumo vai de um pagamento ao seguinte; sem ele, usa o mês civil.
