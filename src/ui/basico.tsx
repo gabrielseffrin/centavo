@@ -1,0 +1,314 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { HeaderHeightContext, NavigationContext } from 'expo-router/react-navigation';
+import { use, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import {
+  ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  type HostInstance, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatarReais, type Centavos } from '@/dominio/dinheiro';
+import { ControleDoTeclado, TecladoDeValor, useCampoDeDinheiro, type CampoAtivo } from './TecladoDeValor';
+import { espaco, fontes, raio, useCores, type Cores } from './tema';
+
+export type NomeDeIcone = ComponentProps<typeof Ionicons>['name'];
+
+const TAMANHOS = {
+  destaque: { fontSize: 40, lineHeight: 46, fontFamily: fontes.forte, letterSpacing: -1 },
+  titulo: { fontSize: 20, lineHeight: 26, fontFamily: fontes.forte },
+  corpo: { fontSize: 16, lineHeight: 22, fontFamily: fontes.normal },
+  forte: { fontSize: 16, lineHeight: 22, fontFamily: fontes.media },
+  nota: { fontSize: 14, lineHeight: 19, fontFamily: fontes.normal },
+} as const;
+
+type PropsDeTexto = TextProps & { tipo?: keyof typeof TAMANHOS; cor?: keyof Cores };
+
+export function Texto({ tipo = 'corpo', cor = 'tinta', style, ...resto }: PropsDeTexto) {
+  const cores = useCores();
+  return <Text {...resto} style={[TAMANHOS[tipo], { color: cores[cor] }, style]} />;
+}
+
+export function Dinheiro({ valor, style, ...resto }: PropsDeTexto & { valor: Centavos }) {
+  return <Texto {...resto} style={[{ fontVariant: ['tabular-nums'] }, style]}>{formatarReais(valor)}</Texto>;
+}
+
+export function Icone({ nome, cor = 'suave', tamanho = 22 }: { nome: string; cor?: keyof Cores; tamanho?: number }) {
+  const cores = useCores();
+  return <Ionicons aria-hidden importantForAccessibility="no" name={nome as NomeDeIcone} size={tamanho} color={cores[cor]} />;
+}
+
+/** `topo` só nas telas sem cabeçalho de navegação; nas abas, a barra já cuida da margem de baixo. */
+export function Tela({ children, topo = false, rodape }: { children: ReactNode; topo?: boolean; rodape?: ReactNode }) {
+  const cores = useCores();
+  const margens = useSafeAreaInsets();
+  // O teclado é medido a partir do topo da janela, e a tela começa abaixo do cabeçalho.
+  const alturaDoCabecalho = use(HeaderHeightContext) ?? 0;
+
+  // As telas cobertas continuam montadas: se também abrissem espaço para o teclado do sistema,
+  // reapareceriam com um vão ao voltar. Fora da navegação (senha) só existe uma tela.
+  const navegacao = use(NavigationContext);
+  const [comTeclado, setComTeclado] = useState(false);
+  const [ativo, ativar] = useState<CampoAtivo | null>(null);
+  useEffect(() => {
+    const escutas = [
+      Keyboard.addListener('keyboardDidShow', () => {
+        setComTeclado(navegacao?.isFocused() ?? true);
+        ativar(null);
+      }),
+      Keyboard.addListener('keyboardDidHide', () => setComTeclado(false)),
+    ];
+    return () => escutas.forEach((escuta) => escuta.remove());
+  }, [navegacao]);
+  // Como no teclado do sistema, o primeiro Voltar só o recolhe.
+  useEffect(() => {
+    if (!ativo) return;
+    const escuta = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!(navegacao?.isFocused() ?? true)) return false;
+      ativar(null);
+      return true;
+    });
+    return () => escuta.remove();
+  }, [ativo, navegacao]);
+  const controle = useMemo(() => ({ ativo, ativar }), [ativo]);
+
+  const rolagem = useRef<ScrollViewInstance>(null);
+  const conteudo = useRef<HostInstance>(null);
+  /** O teclado de valor encolhe a área de rolagem e pode cobrir o campo que o abriu. */
+  function mostrarCampo({ nativeEvent }: LayoutChangeEvent) {
+    const visivel = nativeEvent.layout.height;
+    if (!ativo || !conteudo.current) return;
+    ativo.visao.current?.measureLayout(conteudo.current, (_x, y, _largura, altura) => {
+      const fim = y + altura + espaco.m;
+      if (fim > visivel) rolagem.current?.scrollTo({ y: fim - visivel, animated: true });
+    });
+  }
+
+  return (
+    <ControleDoTeclado value={controle}>
+      <KeyboardAvoidingView behavior="padding" enabled={comTeclado && !ativo} keyboardVerticalOffset={alturaDoCabecalho}
+        style={{ flex: 1, backgroundColor: cores.fundo }}>
+        <ScrollView ref={rolagem} keyboardShouldPersistTaps="handled" onLayout={mostrarCampo} onScrollBeginDrag={() => ativar(null)}>
+          <View ref={conteudo} style={{
+            padding: espaco.m,
+            paddingTop: espaco.m + (topo ? margens.top : 0),
+            paddingBottom: rodape ? espaco.m : espaco.xg + margens.bottom,
+            gap: espaco.g,
+          }}>
+            {children}
+          </View>
+        </ScrollView>
+        {rodape ? (
+          <View style={{ padding: espaco.m, paddingBottom: espaco.m + (topo || ativo ? 0 : margens.bottom), gap: espaco.p }}>{rodape}</View>
+        ) : null}
+        {ativo ? <TecladoDeValor aoTeclar={ativo.aoTeclar} margem={margens.bottom} /> : null}
+      </KeyboardAvoidingView>
+    </ControleDoTeclado>
+  );
+}
+
+export function Secao({ titulo, acao, children }: { titulo?: string; acao?: ReactNode; children: ReactNode }) {
+  return (
+    <View style={{ gap: espaco.p }}>
+      {titulo ? (
+        <View style={estilos.linhaEntre}>
+          <Texto tipo="forte" cor="suave">{titulo}</Texto>
+          {acao}
+        </View>
+      ) : null}
+      {children}
+    </View>
+  );
+}
+
+export function Cartela({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const cores = useCores();
+  return <View style={[estilos.cartela, { backgroundColor: cores.superficie }, style]}>{children}</View>;
+}
+
+type PropsDeBotao = {
+  titulo: string; aoTocar: () => void; tipo?: 'cheio' | 'vazado' | 'perigo';
+  ocupado?: boolean; desativado?: boolean;
+};
+
+export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false }: PropsDeBotao) {
+  const cores = useCores();
+  const cor = tipo === 'cheio' ? cores.sobreAcento : tipo === 'perigo' ? cores.alerta : cores.acento;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: desativado || ocupado, busy: ocupado }}
+      disabled={desativado || ocupado}
+      onPress={aoTocar}
+      style={({ pressed }) => [
+        estilos.botao,
+        tipo === 'cheio' && { backgroundColor: cores.acento },
+        { opacity: desativado ? 0.45 : pressed ? 0.75 : 1 },
+      ]}>
+      {ocupado ? <ActivityIndicator color={cor} /> : <Text style={[TAMANHOS.forte, { color: cor }]}>{titulo}</Text>}
+    </Pressable>
+  );
+}
+
+export function BotaoDeIcone({ nome, rotulo, aoTocar }: { nome: string; rotulo: string; aoTocar: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={rotulo} hitSlop={4} onPress={aoTocar}
+      style={({ pressed }) => [estilos.botaoDeIcone, { opacity: pressed ? 0.5 : 1 }]}>
+      <Icone nome={nome} cor="tinta" />
+    </Pressable>
+  );
+}
+
+export function Campo({ rotulo, erro, ...resto }: TextInputProps & { rotulo: string; erro?: string | null }) {
+  const cores = useCores();
+  return (
+    <View style={{ gap: 6 }}>
+      <Texto tipo="nota" cor="suave">{rotulo}</Texto>
+      <TextInput
+        accessibilityLabel={rotulo}
+        placeholderTextColor={cores.suave}
+        {...resto}
+        style={[
+          TAMANHOS.corpo, estilos.campo,
+          { color: cores.tinta, backgroundColor: cores.superficie, borderColor: erro ? cores.alerta : cores.linha },
+        ]}
+      />
+      {erro ? <Texto tipo="nota" cor="alerta" accessibilityLiveRegion="polite">{erro}</Texto> : null}
+    </View>
+  );
+}
+
+type PropsDeDinheiro = { valor: Centavos; aoMudar: (valor: Centavos) => void };
+
+/** O valor em destaque da tela. `jaAberto` mostra o teclado junto com a tela. */
+export function CampoDeValor({ valor, aoMudar, jaAberto }: PropsDeDinheiro & { jaAberto?: boolean }) {
+  const { visao, ativo, abrir } = useCampoDeDinheiro(valor, aoMudar, jaAberto);
+  return (
+    <Pressable ref={visao} {...acessoAoValor('Valor', valor, ativo)} onPress={abrir} style={estilos.campoDeValor}>
+      <Texto adjustsFontSizeToFit numberOfLines={1} cor={valor === 0 ? 'suave' : 'tinta'} style={estilos.valorGrande}>{formatarReais(valor)}</Texto>
+      <Cursor visivel={ativo} altura={42} />
+    </Pressable>
+  );
+}
+
+/** Valor em um campo comum, para quando ele não é o assunto principal da tela. */
+export function CampoDeReais({ rotulo, valor, aoMudar }: PropsDeDinheiro & { rotulo: string }) {
+  const cores = useCores();
+  const { visao, ativo, abrir } = useCampoDeDinheiro(valor, aoMudar);
+  return (
+    <View style={{ gap: 6 }}>
+      <Texto tipo="nota" cor="suave">{rotulo}</Texto>
+      <Pressable ref={visao} {...acessoAoValor(rotulo, valor, ativo)} onPress={abrir}
+        style={[estilos.campo, estilos.campoDeReais, { backgroundColor: cores.superficie, borderColor: ativo ? cores.acento : cores.linha }]}>
+        <Texto cor={valor === 0 ? 'suave' : 'tinta'}>{formatarReais(valor)}</Texto>
+        <Cursor visivel={ativo} altura={20} />
+      </Pressable>
+    </View>
+  );
+}
+
+const acessoAoValor = (rotulo: string, valor: Centavos, ativo: boolean) => ({
+  accessibilityRole: 'button', accessibilityLabel: rotulo, accessibilityValue: { text: formatarReais(valor) },
+  accessibilityHint: 'Abre o teclado de números', accessibilityState: { expanded: ativo },
+} as const);
+
+const Cursor = ({ visivel, altura }: { visivel: boolean; altura: number }) => (
+  <View style={{ width: 2, height: altura, marginLeft: 3, borderRadius: 1, backgroundColor: useCores().acento, opacity: visivel ? 1 : 0 }} />
+);
+
+export const CampoDeSenha = (props: ComponentProps<typeof Campo>) => (
+  <Campo secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" {...props} />
+);
+
+type Opcao<T> = { valor: T; rotulo: string; icone?: string };
+
+/** Escolha única em pílulas que quebram de linha. */
+export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher }: {
+  opcoes: Opcao<T>[]; valor: T | null; aoEscolher: (valor: T) => void;
+}) {
+  const cores = useCores();
+  return (
+    <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: espaco.p }}>
+      {opcoes.map((o) => {
+        const ativa = o.valor === valor;
+        return (
+          <Pressable key={o.valor} accessibilityRole="radio" accessibilityState={{ checked: ativa }}
+            onPress={() => aoEscolher(o.valor)}
+            style={[estilos.pilula, {
+              backgroundColor: ativa ? cores.acentoFraco : cores.superficie,
+              borderColor: ativa ? cores.acento : cores.linha,
+            }]}>
+            {o.icone ? <Icone nome={o.icone} cor={ativa ? 'acento' : 'suave'} tamanho={18} /> : null}
+            <Texto tipo="nota" cor={ativa ? 'acento' : 'tinta'}>{o.rotulo}</Texto>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function Linha({ icone, titulo, detalhe, direita, aoTocar }: {
+  icone?: string; titulo: string; detalhe?: string; direita?: ReactNode; aoTocar?: () => void;
+}) {
+  const conteudo = (
+    <>
+      {icone ? <Icone nome={icone} /> : null}
+      <View style={{ flex: 1 }}>
+        <Texto tipo="forte" numberOfLines={1}>{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor="suave" numberOfLines={2}>{detalhe}</Texto> : null}
+      </View>
+      {direita}
+    </>
+  );
+  // Um Pressable, mesmo desativado, esconderia do leitor de tela os botões que estão em `direita`.
+  if (!aoTocar) return <View style={estilos.linha}>{conteudo}</View>;
+  return (
+    <Pressable accessibilityRole="button" onPress={aoTocar}
+      style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      {conteudo}
+    </Pressable>
+  );
+}
+
+export function Interruptor({ rotulo, ligado, aoMudar }: { rotulo: string; ligado: boolean; aoMudar: (ligado: boolean) => void }) {
+  const cores = useCores();
+  return (
+    <Switch accessibilityLabel={rotulo} value={ligado} onValueChange={aoMudar}
+      trackColor={{ true: cores.acento, false: cores.linha }} thumbColor={ligado ? cores.sobreAcento : cores.suave} />
+  );
+}
+
+export function SeletorDeMes({ titulo, detalhe, aoVoltar, aoAvancar }: {
+  titulo: string; detalhe?: string; aoVoltar: () => void; aoAvancar: () => void;
+}) {
+  return (
+    <View style={estilos.linhaEntre}>
+      <BotaoDeIcone nome="chevron-back" rotulo="Mês anterior" aoTocar={aoVoltar} />
+      <View accessibilityLiveRegion="polite" style={{ alignItems: 'center' }}>
+        <Texto tipo="titulo">{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor="suave">{detalhe}</Texto> : null}
+      </View>
+      <BotaoDeIcone nome="chevron-forward" rotulo="Próximo mês" aoTocar={aoAvancar} />
+    </View>
+  );
+}
+
+export function Barra({ fracao, cor = 'acento' }: { fracao: number; cor?: keyof Cores }) {
+  const cores = useCores();
+  return (
+    <View style={{ height: 6, borderRadius: 3, backgroundColor: cores.linha, overflow: 'hidden' }}>
+      <View style={{ height: 6, borderRadius: 3, width: `${Math.max(0, Math.min(1, fracao)) * 100}%`, backgroundColor: cores[cor] }} />
+    </View>
+  );
+}
+
+const estilos = StyleSheet.create({
+  linhaEntre: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  cartela: { borderRadius: raio, paddingHorizontal: espaco.m, paddingVertical: espaco.p },
+  botao: { minHeight: 52, borderRadius: raio, alignItems: 'center', justifyContent: 'center', paddingHorizontal: espaco.m },
+  botaoDeIcone: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  campo: { minHeight: 50, borderRadius: raio, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },
+  campoDeReais: { flexDirection: 'row', alignItems: 'center' },
+  campoDeValor: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  valorGrande: { flexShrink: 1, fontSize: 44, lineHeight: 52, letterSpacing: -1, fontFamily: fontes.forte, fontVariant: ['tabular-nums'] },
+  pilula: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1 },
+  linha: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: espaco.p },
+});
