@@ -2,6 +2,7 @@ import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, 
 import { AppState, View } from 'react-native';
 import type { Banco } from '@/dados/banco';
 import { Repositorio } from '@/dados/repositorio';
+import { apagarRelatorio } from '@/nota/relatorio';
 import { limparBackupsTemporarios } from './backup';
 import { estadoDoCofre, type EstadoDoCofre } from './cofre';
 
@@ -53,6 +54,7 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     setFase('aberto');
     adiarTrava();
     limparBackupsTemporarios();
+    apagarRelatorio();
     // Se o usuário saiu enquanto o cofre abria, o evento de saída já passou.
     setTimeout(() => {
       if (AppState.currentState === 'background') void trancar();

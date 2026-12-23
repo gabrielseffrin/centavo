@@ -1,14 +1,15 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { entradasAConfirmar, faturasDeAgora, regraDoCiclo, resumo as carregarResumo, type EntradaDoPeriodo } from '@/dados/panorama';
-import { rascunho } from '@/dados/rascunho';
+import { paraRetomar, prepararNovo, rascunho } from '@/dados/rascunho';
 import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { acompanhar, descreverVencimento, pedeAtencao } from '@/dominio/investimento';
 import { somarDias } from '@/dominio/periodo';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
-import { Barra, Botao, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
+import { confirmar } from '@/ui/avisos';
+import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
 import { espaco } from '@/ui/tema';
 
@@ -17,7 +18,8 @@ const DIAS_ATE_LEMBRAR_DO_BACKUP = 30;
 export default function Resumo() {
   const agora = hoje();
   const [mes, setMes] = useState<Competencia | null>(null);
-  const [pendente, setPendente] = useState(rascunho.ler);
+  const [pendente, setPendente] = useState(paraRetomar);
+  useFocusEffect(useCallback(() => setPendente(paraRetomar()), []));
   const faturas = useConsulta(async (r) => faturasDeAgora(r, agora, regraDoCiclo(await r.entradasFixas())), [agora]);
   const resumo = useConsulta((r) => carregarResumo(r, mes, agora), [mes, agora]);
   const aConfirmar = useConsulta((r) => entradasAConfirmar(r, agora), [agora]);
@@ -28,7 +30,16 @@ export default function Resumo() {
   if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup) return null;
 
   const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, porCategoria, proximos } = resumo;
-  const novo = () => router.push('/lancamento');
+  const emAndamento = pendente && ([pendente.dados.descricao, pendente.dados.valor > 0 ? formatarReais(pendente.dados.valor) : '']
+    .filter(Boolean).join(', ') || 'Lido de uma foto');
+  const novo = () => { prepararNovo(); router.push('/lancamento'); };
+  async function fotografar() {
+    // O que foi lido basta fotografar de novo; o que foi digitado se perderia.
+    prepararNovo();
+    if (rascunho.ler() && !(await confirmar('Descartar o lançamento em andamento?', `${emAndamento} ainda não foi salvo.`, 'Descartar'))) return;
+    rascunho.descartar();
+    router.navigate('/nota');
+  }
   const maiorCategoria = porCategoria[0]?.total ?? 0;
   const temDados = porCategoria.length > 0 || investimentos.length > 0 || proximos.length > 0 || faturas.some((f) => f.total !== 0);
   const foraDaConta = [
@@ -38,14 +49,18 @@ export default function Resumo() {
     && (!ultimoBackup.dia || diasEntre(ultimoBackup.dia, agora) > DIAS_ATE_LEMBRAR_DO_BACKUP);
 
   return (
-    <Tela topo rodape={<Botao titulo="Lançar gasto" aoTocar={novo} />}>
-      {pendente ? (
+    <Tela topo rodape={
+      <View style={{ flexDirection: 'row', gap: espaco.p }}>
+        <BotaoDeIcone cheio nome="camera-outline" rotulo="Fotografar a nota" aoTocar={() => void fotografar()} />
+        <View style={{ flex: 1 }}><Botao titulo="Lançar gasto" aoTocar={novo} /></View>
+      </View>
+    }>
+      {emAndamento ? (
         <Cartela>
-          <Linha icone="create-outline" titulo="Lançamento em andamento"
-            detalhe={[pendente.descricao, pendente.valor > 0 ? formatarReais(pendente.valor) : ''].filter(Boolean).join(', ')} />
+          <Linha icone="create-outline" titulo="Lançamento em andamento" detalhe={emAndamento} />
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
             <Botao titulo="Descartar" tipo="perigo" aoTocar={() => { rascunho.descartar(); setPendente(null); }} />
-            <Botao titulo="Continuar" tipo="vazado" aoTocar={() => { setPendente(null); novo(); }} />
+            <Botao titulo="Continuar" tipo="vazado" aoTocar={() => router.push('/lancamento')} />
           </View>
         </Cartela>
       ) : null}

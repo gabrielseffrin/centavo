@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
+import { prepararNovo } from '@/dados/rascunho';
 import { competenciaDoDia, diaPorExtenso, hoje, mesPorExtenso, somarMeses } from '@/dominio/datas';
 import { useConsulta } from '@/seguranca/Sessao';
 import { Botao, Campo, Cartela, Dinheiro, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
@@ -18,7 +19,7 @@ export default function Lancamentos() {
   const dias = [...new Set(visiveis.map((l) => l.data))];
 
   return (
-    <Tela topo rodape={<Botao titulo="Lançar gasto" aoTocar={() => router.push('/lancamento')} />}>
+    <Tela topo rodape={<Botao titulo="Lançar gasto" aoTocar={() => { prepararNovo(); router.push('/lancamento'); }} />}>
       <SeletorDeMes titulo={mesPorExtenso(mes)} aoVoltar={() => setMes(somarMeses(mes, -1))} aoAvancar={() => setMes(somarMeses(mes, 1))} />
       {todos.length > 0 ? <Campo rotulo="Buscar neste mês" value={busca} onChangeText={setBusca} /> : null}
       {visiveis.length === 0 ? (

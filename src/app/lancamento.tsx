@@ -1,24 +1,30 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { rascunho } from '@/dados/rascunho';
+import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
-  cobraDepois, ehCartao, ehConvenio, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
+  ehCartao, ehConvenio, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
   type EntradaRecebida, type Meio,
 } from '@/dados/repositorio';
 import { diaCurto, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
 import { dividirEmParcelas, formatarReais } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { diaDoPagamento, mesDoDesconto } from '@/dominio/periodo';
+import type { AConferir, Duvida } from '@/nota/preencher';
+import { enviarLeitura } from '@/nota/relatorio';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
+import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Escolha, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
+import { espaco } from '@/ui/tema';
 
 const MAXIMO_DE_PARCELAS = 48;
+const CAMPOS: Record<keyof AConferir, string> = { valor: 'valor', descricao: 'descrição', meioId: 'pagamento', data: 'data', parcelas: 'parcelas' };
 
 export default function TelaDeLancamento() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  /** `foto` muda a cada leitura da câmera: o formulário recomeça do topo, com o que ela deixou no rascunho. */
+  const { id, foto } = useLocalSearchParams<{ id?: string; foto?: string }>();
   const carregado = useConsulta(async (r) => {
     const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca] = await Promise.all([
       r.meios(), r.categorias(), id ? r.lancamento(Number(id)) : null, r.preferencia('ultimo-meio'),
@@ -33,7 +39,7 @@ export default function TelaDeLancamento() {
   return (
     <>
       <Stack.Screen options={{ title: id ? 'Editar lançamento' : 'Novo lançamento' }} />
-      {carregado ? <Formulario id={id ? Number(id) : null} {...carregado} /> : null}
+      {carregado ? <Formulario key={foto} id={id ? Number(id) : null} {...carregado} /> : null}
     </>
   );
 }
@@ -43,28 +49,46 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   entradas: EntradaFixa[]; recebidas: EntradaRecebida[]; cobranca: Cobranca | null;
 }) {
   const repo = useRepositorio();
-  const [dados, setDados] = useState<DadosDoLancamento>(() => existente ?? (id === null ? rascunho.ler() : null) ?? {
-    tipo: 'gasto', descricao: '', valor: 0, data: hoje(),
-    meioId: (meios.find((m) => m.id === ultimoMeio) ?? meios[0])?.id ?? 0,
-    categoriaId: null, parcelas: 1, ajusteFatura: 0,
+  const [emEdicao, setEmEdicao] = useState<RascunhoDeLancamento>(() => (id === null ? rascunho.ler() : null) ?? {
+    dados: existente ?? {
+      tipo: 'gasto', descricao: '', valor: 0, data: hoje(),
+      meioId: (meios.find((m) => m.id === ultimoMeio) ?? meios[0])?.id ?? 0,
+      categoriaId: null, parcelas: 1, ajusteFatura: 0,
+    },
+    nota: null, conferir: {}, digitado: {},
   });
+  const { dados, nota, conferir } = emEdicao;
   const [mudouOMes, setMudouOMes] = useState(false);
   const [ocupado, setOcupado] = useState(false);
-  useEffect(() => { if (id === null) rascunho.guardar(dados); }, [id, dados]);
+  useEffect(() => { if (id === null) rascunho.guardar(emEdicao); }, [id, emEdicao]);
+  const igual = useConsulta(
+    async (r) => (id === null && dados.tipo === 'gasto' && dados.valor > 0 ? r.gastoIgual(dados, nota?.cnpj ?? null) : null),
+    [id, dados.tipo, dados.valor, dados.data, nota]);
 
-  const mudar = (parte: Partial<DadosDoLancamento>) => setDados((d) => ({ ...d, ...parte }));
+  /** Quem mexe em um campo já o conferiu. Escolher uma das opções mantém as outras à vista, para poder trocar. */
+  const mudar = (parte: Partial<DadosDoLancamento>) => setEmEdicao((e) => ({
+    ...e,
+    dados: { ...e.dados, ...parte },
+    digitado: { ...e.digitado, ...parte },
+    conferir: Object.fromEntries(Object.entries(e.conferir).flatMap(([campo, duvida]) => {
+      const novo = parte[campo as keyof AConferir];
+      if (novo === undefined) return [[campo, duvida]];
+      return duvida?.opcoes.some((opcao) => opcao === novo) ? [[campo, { ...duvida, lembrete: true }]] : [];
+    })),
+  }));
   const meio = meios.find((m) => m.id === dados.meioId);
   const cartao = meio && ehCartao(meio) ? meio : null;
   const convenio = meio && ehConvenio(meio) ? meio : null;
   const daVez = categorias.filter((c) => c.tipo === dados.tipo);
+  // Trocar de meio ou de tipo não apaga o número lido ou escolhido: ele só não vale onde não há parcelas.
+  const parcelavel = dados.tipo === 'gasto' && (cartao ?? convenio) !== null;
+  const parcelas = parcelavel ? dados.parcelas : 1;
+  const falta = (Object.keys(CAMPOS) as (keyof AConferir)[])
+    .filter((c) => conferir[c] && !conferir[c].lembrete && (c !== 'parcelas' || parcelavel)).map((c) => CAMPOS[c]).join(', ');
 
   const escolherMeio = (meioId: number) => {
     const novo = meios.find((m) => m.id === meioId);
-    mudar({
-      meioId,
-      parcelas: novo && cobraDepois(novo) ? dados.parcelas : 1,
-      ajusteFatura: novo?.tipo === meio?.tipo ? dados.ajusteFatura : 0,
-    });
+    mudar({ meioId, ajusteFatura: novo?.tipo === meio?.tipo ? dados.ajusteFatura : 0 });
   };
 
   async function salvar() {
@@ -73,11 +97,12 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       const categoria = daVez.find((c) => c.id === dados.categoriaId);
       const prontos: DadosDoLancamento = {
         ...dados,
+        parcelas,
         categoriaId: categoria?.id ?? null,
         descricao: dados.descricao.trim() || categoria?.nome || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
       };
       if (id === null) {
-        await repo.criarLancamento(prontos);
+        await repo.criarLancamento(prontos, nota);
         rascunho.descartar();
       } else {
         await repo.editarLancamento(id, prontos, mudouOMes);
@@ -89,22 +114,40 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     }
   }
 
+  async function ficarComOQueExiste(existenteId: number) {
+    setOcupado(true);
+    try {
+      if (nota) await repo.completarComNota(existenteId, nota);
+      rascunho.descartar();
+      router.back();
+    } catch (e) {
+      avisar('Não foi possível guardar', mensagemDe(e));
+      setOcupado(false);
+    }
+  }
+
+  async function enviar() {
+    try { await enviarLeitura({ ...dados, parcelas }); } catch (e) { avisar('Não deu para enviar', mensagemDe(e)); }
+  }
+
   async function remover() {
-    const parcelado = dados.parcelas > 1 ? ` Todas as parcelas saem ${convenio ? 'dos descontos' : 'das faturas'}.` : '';
+    const parcelado = parcelas > 1 ? ` Todas as parcelas saem ${convenio ? 'dos descontos' : 'das faturas'}.` : '';
     if (!(await confirmar('Apagar este lançamento?', `Não dá para desfazer.${parcelado}`, 'Apagar'))) return;
     await repo.removerLancamento(id!);
     router.back();
   }
 
   // Enquanto a cobrança não muda, vale a que está gravada, mesmo que o cartão ou Ajustes tenha mudado depois.
-  const cobrancaIgual = !mudouOMes && (['data', 'meioId', 'parcelas', 'ajusteFatura'] as const).every((c) => existente?.[c] === dados[c]);
+  const cobrancaIgual = !mudouOMes && existente?.parcelas === parcelas
+    && (['data', 'meioId', 'ajusteFatura'] as const).every((c) => existente[c] === dados[c]);
   const gravada = cobrancaIgual ? cobranca : null;
 
   /** As setas partem do dia que a tela mostra, e o ajuste é sempre em relação à regra de agora. */
   function setas(mostrado: Dia, diaCom: (ajuste: number) => Dia, anterior: string, proximo: string) {
     const seta = (nome: string, rotulo: string, ajusteFatura: number | undefined) => (
       <BotaoDeIcone nome={nome} rotulo={rotulo} desativado={ajusteFatura === undefined} aoTocar={() => {
-        mudar({ ajusteFatura });
+        // O ajuste só vale neste meio: vai junto para a foto não levá-lo a outro.
+        mudar({ meioId: dados.meioId, ajusteFatura });
         setMudouOMes(true);
       }} />
     );
@@ -163,31 +206,66 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
 
   return (
     <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={dados.valor === 0 || !meio} />}>
-      <Escolha valor={dados.tipo} aoEscolher={(tipo) => mudar({ tipo, categoriaId: null, parcelas: 1 })}
+      {id === null ? (
+        <Stack.Screen options={{
+          headerRight: () => (
+            <BotaoDeIcone nome="camera-outline" rotulo={nota ? 'Fotografar de novo' : 'Fotografar a nota'}
+              aoTocar={() => router.navigate({ pathname: '/nota', params: { doLancamento: '1' } })} />
+          ),
+        }} />
+      ) : null}
+      {nota ? (
+        <Texto tipo="nota" cor={falta ? 'alerta' : 'suave'}>
+          {falta ? `Lido da foto. Falta conferir: ${falta}.` : 'Lido da foto. Confira com o papel antes de salvar.'}
+        </Texto>
+      ) : null}
+      <Escolha valor={dados.tipo} aoEscolher={(tipo) => mudar({ tipo })}
         opcoes={[{ valor: 'gasto', rotulo: 'Gasto' }, { valor: 'receita', rotulo: cartao || convenio ? 'Estorno' : meio?.tipo === 'vale' ? 'Recarga' : 'Receita' }]} />
 
-      <CampoDeValor valor={dados.valor} aoMudar={(valor) => mudar({ valor })} jaAberto={id === null && dados.valor === 0} />
+      <View style={{ gap: espaco.p }}>
+        <CampoDeValor valor={dados.valor} aoMudar={(valor) => mudar({ valor })}
+          jaAberto={id === null && dados.valor === 0 && !conferir.valor?.opcoes.length} />
+        <AvisoDeDuvida de={conferir.valor} atual={dados.valor} mostrar={formatarReais} aoEscolher={(valor) => mudar({ valor })} />
+      </View>
 
-      <Campo rotulo="Descrição" placeholder="Onde ou o quê" value={dados.descricao} maxLength={80}
-        onChangeText={(descricao) => mudar({ descricao })} />
+      {igual && !ocupado && igual.valor === dados.valor && igual.data === dados.data ? (
+        <Cartela>
+          <Linha icone="copy-outline" titulo="Já existe um gasto igual"
+            detalhe={`${igual.descricao}, ${formatarReais(igual.valor)} em ${igual.meioNome}, no mesmo dia.`} />
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+            <Botao titulo="É o mesmo, não salvar" tipo="vazado" aoTocar={() => void ficarComOQueExiste(igual.id)} />
+          </View>
+        </Cartela>
+      ) : null}
+
+      <View style={{ gap: espaco.p }}>
+        <Campo rotulo="Descrição" placeholder="Onde ou o quê" value={dados.descricao} maxLength={80}
+          onChangeText={(descricao) => mudar({ descricao })} />
+        <AvisoDeDuvida de={conferir.descricao} atual={dados.descricao} aoEscolher={(descricao) => mudar({ descricao })} />
+      </View>
 
       <Secao titulo={dados.tipo === 'gasto' ? 'Pago com' : 'Recebido em'}>
         <Escolha valor={dados.meioId} aoEscolher={escolherMeio} opcoes={meios.map((m) => ({ valor: m.id, rotulo: m.nome }))} />
+        <AvisoDeDuvida de={conferir.meioId ?? (meio ? undefined : { texto: 'Escolha com o que lançar.', opcoes: [] })} atual={dados.meioId} />
       </Secao>
 
       <Cartela>
         <Linha icone="calendar-outline" titulo={diaPorExtenso(dados.data)}
           detalhe={meio?.tipo === 'vale' && dados.data < meio.criadoEm ? 'Antes do cadastro: não muda o saldo' : 'Data da compra'}
           aoTocar={() => escolherDia(dados.data, (data) => mudar({ data }))} />
-        {(cartao || convenio) && dados.tipo === 'gasto' ? (
-          <Linha icone="layers-outline" titulo={dados.parcelas === 1 ? 'À vista' : `Em ${dados.parcelas}x`}
-            detalhe={dados.parcelas > 1 ? `${formatarReais(dividirEmParcelas(dados.valor, dados.parcelas).at(-1)!)} por mês` : 'Parcelas'}
-            direita={
-              <View style={{ flexDirection: 'row' }}>
-                <BotaoDeIcone nome="remove" rotulo="Menos parcelas" aoTocar={() => mudar({ parcelas: Math.max(1, dados.parcelas - 1) })} />
-                <BotaoDeIcone nome="add" rotulo="Mais parcelas" aoTocar={() => mudar({ parcelas: Math.min(MAXIMO_DE_PARCELAS, dados.parcelas + 1) })} />
-              </View>
-            } />
+        <AvisoDeDuvida de={conferir.data} atual={dados.data} mostrar={(data) => diaPorExtenso(data)} aoEscolher={(data) => mudar({ data })} />
+        {parcelavel ? (
+          <>
+            <Linha icone="layers-outline" titulo={parcelas === 1 ? 'À vista' : `Em ${parcelas}x`}
+              detalhe={parcelas > 1 ? `${formatarReais(dividirEmParcelas(dados.valor, parcelas).at(-1)!)} por mês` : 'Parcelas'}
+              direita={
+                <View style={{ flexDirection: 'row' }}>
+                  <BotaoDeIcone nome="remove" rotulo="Menos parcelas" aoTocar={() => mudar({ parcelas: Math.max(1, parcelas - 1) })} />
+                  <BotaoDeIcone nome="add" rotulo="Mais parcelas" aoTocar={() => mudar({ parcelas: Math.min(MAXIMO_DE_PARCELAS, parcelas + 1) })} />
+                </View>
+              } />
+            <AvisoDeDuvida de={conferir.parcelas} atual={parcelas} mostrar={(n) => (n === 1 ? 'À vista' : `${n}x`)} aoEscolher={(n) => mudar({ parcelas: n })} />
+          </>
         ) : null}
         {cartao ? linhaDoCartao(cartao) : null}
         {convenio ? linhaDoConvenio(convenio) : null}
@@ -199,6 +277,27 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       </Secao>
 
       {id !== null ? <Botao titulo="Apagar lançamento" tipo="perigo" aoTocar={remover} /> : null}
+
+      {nota && VERSAO_DE_TESTE ? (
+        <Secao titulo="A leitura saiu errada?">
+          <Texto tipo="nota" cor="suave">Corrija acima e envie para melhorar o app. Vai o texto do papel, sem CPF, chave da nota e final do cartão. Nomes podem aparecer. A foto não vai.</Texto>
+          <Botao titulo="Enviar esta leitura" tipo="vazado" aoTocar={() => void enviar()} />
+        </Secao>
+      ) : null}
     </Tela>
+  );
+}
+
+/** O que a foto não deixou claro, ao lado do campo, com o que o papel oferece de opção. */
+function AvisoDeDuvida<T extends string | number>({ de, atual, mostrar = String, aoEscolher }: {
+  de?: Duvida<T>; atual: T; mostrar?: (opcao: T) => string; aoEscolher?: (opcao: T) => void;
+}) {
+  if (!de) return null;
+  return (
+    <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
+      <Texto tipo="nota" cor={de.lembrete ? 'suave' : 'alerta'}>{de.texto}</Texto>
+      {aoEscolher && de.opcoes.length > 0
+        ? <Escolha valor={atual} aoEscolher={aoEscolher} opcoes={de.opcoes.map((valor) => ({ valor, rotulo: mostrar(valor) }))} /> : null}
+    </View>
   );
 }

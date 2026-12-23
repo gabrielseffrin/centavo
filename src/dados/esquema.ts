@@ -128,6 +128,13 @@ const MIGRACOES = [
   -- O dia em que saiu de um salário que a pessoa depois removeu. Sem isto, sairia também do próximo.
   ALTER TABLE parcelas ADD COLUMN descontada_em TEXT;
   `,
+  `
+  -- O que a foto da nota diz sobre a loja e o cartão. Serve para sugerir o nome, a categoria e o cartão
+  -- na próxima compra, e para reconhecer a mesma compra quando ela aparecer de novo.
+  ALTER TABLE lancamentos ADD COLUMN cnpj TEXT;
+  ALTER TABLE lancamentos ADD COLUMN loja TEXT;
+  ALTER TABLE lancamentos ADD COLUMN final_do_cartao TEXT;
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

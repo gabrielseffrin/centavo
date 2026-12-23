@@ -148,14 +148,18 @@ export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desati
   );
 }
 
-export function BotaoDeIcone({ nome, rotulo, aoTocar, desativado = false }: {
-  nome: string; rotulo: string; aoTocar: () => void; desativado?: boolean;
+/** `cheio`: do tamanho de um `Botao`, para ficar ao lado dele. */
+export function BotaoDeIcone({ nome, rotulo, aoTocar, desativado = false, cheio = false }: {
+  nome: string; rotulo: string; aoTocar: () => void; desativado?: boolean; cheio?: boolean;
 }) {
+  const cores = useCores();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={rotulo} accessibilityState={{ disabled: desativado }}
       hitSlop={4} onPress={aoTocar} disabled={desativado}
-      style={({ pressed }) => [estilos.botaoDeIcone, { opacity: desativado ? 0.3 : pressed ? 0.5 : 1 }]}>
-      <Icone nome={nome} cor="tinta" />
+      style={({ pressed }) => [
+        estilos.botaoDeIcone, cheio && { ...estilos.iconeCheio, backgroundColor: cores.acentoFraco }, { opacity: desativado ? 0.3 : pressed ? 0.5 : 1 },
+      ]}>
+      <Icone nome={nome} cor={cheio ? 'acento' : 'tinta'} />
     </Pressable>
   );
 }
@@ -308,6 +312,7 @@ const estilos = StyleSheet.create({
   cartela: { borderRadius: raio, paddingHorizontal: espaco.m, paddingVertical: espaco.p },
   botao: { minHeight: 52, borderRadius: raio, alignItems: 'center', justifyContent: 'center', paddingHorizontal: espaco.m },
   botaoDeIcone: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  iconeCheio: { width: 60, height: 52, borderRadius: raio },
   campo: { minHeight: 50, borderRadius: raio, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },
   campoDeReais: { flexDirection: 'row', alignItems: 'center' },
   campoDeValor: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },

@@ -65,6 +65,7 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
     }}>
       <Stack.Screen name="(abas)" options={{ headerShown: false }} />
       <Stack.Screen name="lancamento" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="nota" options={{ presentation: 'modal', title: 'Fotografar a nota' }} />
       <Stack.Screen name="meio/editar" options={{ presentation: 'modal' }} />
       <Stack.Screen name="entrada" options={{ presentation: 'modal' }} />
       <Stack.Screen name="convenio" options={{ presentation: 'modal', title: 'Convênio' }} />

@@ -2,6 +2,7 @@ import { competenciaDoDia, diaCompleto, hoje, somarMeses, type Competencia, type
 import { dividirEmParcelas, type Centavos } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra, type Ciclo } from '@/dominio/fatura';
 import type { DadosDoRegistro, Registro, TipoDeInvestimento } from '@/dominio/investimento';
+import { semAcento } from '@/dominio/nota/palavras';
 import { diaDoPagamento, mesDoDesconto, type FimDeSemana, type Periodo, type Recebido, type RegraDePagamento } from '@/dominio/periodo';
 import type { Banco } from './banco';
 
@@ -38,6 +39,11 @@ export type DadosDoLancamento = {
   parcelas: number;
   ajusteFatura: number;
 };
+
+/** O que só a foto do papel traz, e que fica gravado com o lançamento. `loja` é o nome lido, que a pessoa pode ter trocado. */
+export type DadosDaNota = { cnpj: string | null; loja: string | null; finalDoCartao: string | null };
+
+export type CompraAnterior = Pick<DadosDoLancamento, 'descricao' | 'categoriaId' | 'meioId'>;
 
 export type Lancamento = DadosDoLancamento & {
   id: number;
@@ -348,10 +354,54 @@ export class Repositorio {
       `${SELECT_LANCAMENTO} WHERE l.data LIKE ? || '-%' ORDER BY l.data DESC, l.id DESC`, [competencia]);
   }
 
+  /** A última compra na mesma loja: o mesmo CNPJ, outra filial ou, por fim, o mesmo nome (o lido ou o que a pessoa deu). */
+  async ultimaCompraNaLoja(cnpj: string | null, nome: string | null): Promise<CompraAnterior | null> {
+    const campos = 'descricao, categoria_id AS categoriaId, meio_id AS meioId';
+    const pelaEmpresa = cnpj ? await this.banco.getFirstAsync<CompraAnterior>(
+      `SELECT ${campos} FROM lancamentos WHERE tipo = 'gasto' AND substr(cnpj, 1, 8) = substr(?1, 1, 8)
+       ORDER BY cnpj = ?1 DESC, id DESC LIMIT 1`, [cnpj]) : null;
+    if (pelaEmpresa || !nome) return pelaEmpresa;
+    // Um algarismo mal lido já anula o CNPJ. A comparação é aqui porque o SQLite não ignora acentos.
+    const nomes = await this.banco.getAllAsync<CompraAnterior & { loja: string | null }>(
+      `SELECT ${campos}, loja, MAX(id) FROM lancamentos WHERE tipo = 'gasto' GROUP BY descricao, loja ORDER BY MAX(id) DESC`, []);
+    return nomes.find((l) => [l.descricao, l.loja ?? ''].some((conhecido) => semAcento(conhecido) === semAcento(nome))) ?? null;
+  }
+
+  /** Onde a pessoa já lançou compras deste cartão, do mais recente ao mais antigo. O mesmo número pode ser crédito e débito. */
+  async meiosDoCartao(final: string): Promise<number[]> {
+    const linhas = await this.banco.getAllAsync<{ meioId: number }>(
+      `SELECT meio_id AS meioId FROM lancamentos WHERE final_do_cartao = ? GROUP BY meio_id ORDER BY MAX(id) DESC`, [final]);
+    return linhas.map((l) => l.meioId);
+  }
+
+  /**
+   * Um gasto de mesmo valor no mesmo dia; se houver mais de um, o da mesma loja. O CNPJ não descarta: a nota
+   * e o comprovante da maquininha são a mesma compra e podem trazer CNPJs diferentes.
+   */
+  gastoIgual({ valor, data }: Pick<DadosDoLancamento, 'valor' | 'data'>, cnpj: string | null): Promise<Lancamento | null> {
+    return this.banco.getFirstAsync<Lancamento>(
+      `${SELECT_LANCAMENTO}
+       WHERE l.tipo = 'gasto' AND l.valor_centavos = ? AND l.data = ?
+       ORDER BY l.cnpj IS ? DESC, l.id DESC LIMIT 1`, [valor, data, cnpj]);
+  }
+
+  /** A foto era de um gasto que já estava lançado: ele só ganha o que faltava. */
+  completarComNota(id: number, { cnpj, loja, finalDoCartao }: DadosDaNota): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync(
+        'UPDATE lancamentos SET cnpj = COALESCE(cnpj, ?), loja = COALESCE(loja, ?), final_do_cartao = COALESCE(final_do_cartao, ?) WHERE id = ?',
+        [cnpj, loja, finalDoCartao, id]);
+    });
+  }
+
   /** Lembra o meio usado, na mesma gravação: o próximo lançamento começa com ele. */
-  criarLancamento(dados: DadosDoLancamento): Promise<number> {
+  criarLancamento(dados: DadosDoLancamento, nota: DadosDaNota | null = null): Promise<number> {
     return this.escrever(async (banco) => {
       const id = await this.inserirLancamento(banco, dados);
+      if (nota) {
+        await banco.runAsync(`UPDATE lancamentos SET origem = 'nota', cnpj = ?, loja = ?, final_do_cartao = ? WHERE id = ?`,
+          [nota.cnpj, nota.loja, nota.finalDoCartao, id]);
+      }
       await gravarPreferencia(banco, 'ultimo-meio', String(dados.meioId));
       return id;
     });

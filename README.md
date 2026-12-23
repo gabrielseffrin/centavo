@@ -73,8 +73,13 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Foto da nota
 
-- O texto é lido no próprio aparelho, pelo módulo `modules/leitor-de-nota`.
+- O texto é lido no próprio aparelho, pelo módulo `modules/leitor-de-nota`. A foto fica só na memória, durante a leitura.
+- A leitura abre o lançamento preenchido e nunca salva sozinha. O que o papel não deixa claro aparece ao lado do campo, com as opções lidas.
 - Um valor que não bate com o resto do papel (desconto, troco, parcelas) vira pergunta, não palpite.
+- O lançamento guarda o CNPJ, o nome lido e o final do cartão. Eles servem para sugerir o nome, a categoria e o cartão na próxima compra.
+- Vale o que o papel diz. Onde ele se cala, fica o que já estava preenchido à mão.
+- Se a forma de pagamento lida não existe na Carteira, nenhuma fica marcada.
+- Todo gasto novo é comparado com os já lançados: mesmo valor no mesmo dia gera um aviso, sem impedir de salvar.
 
 ## Investimentos
 

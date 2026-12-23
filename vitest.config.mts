@@ -11,6 +11,7 @@ export default defineConfig({
       'expo-crypto': em('./testes/falsos/expo-crypto.ts'),
       'expo-file-system': em('./testes/falsos/expo-file-system.ts'),
       'expo-secure-store': em('./testes/falsos/expo-secure-store.ts'),
+      'expo-sharing': em('./testes/falsos/expo-sharing.ts'),
       'expo-sqlite': em('./testes/falsos/expo-sqlite.ts'),
     },
   },
