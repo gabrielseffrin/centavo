@@ -1,0 +1,216 @@
+import { getDocumentAsync } from 'expo-document-picker';
+import { File } from 'expo-file-system';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { View } from 'react-native';
+import { problemaDaSenha } from '@/dominio/senha';
+import { restaurarBackup } from '@/seguranca/backup';
+import {
+  abrirComBiometria, abrirComSenha, aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva,
+  BiometriaInvalidada, criarCofre, esperaParaTentar,
+} from '@/seguranca/cofre';
+import { useSessao } from '@/seguranca/Sessao';
+import { avisar, confirmar, mensagemDe } from './avisos';
+import { Botao, CampoDeSenha, Interruptor, Tela, Texto } from './basico';
+import { espaco } from './tema';
+
+/** Tudo o que aparece enquanto o cofre não está aberto. */
+export function Acesso() {
+  const { fase } = useSessao();
+  const [restaurando, setRestaurando] = useState(false);
+  if (restaurando) return <Restaurar aoVoltar={() => setRestaurando(false)} />;
+  if (fase === 'novo') return <CriarSenha aoRestaurar={() => setRestaurando(true)} />;
+  if (fase === 'chaves-perdidas') return <ChavesPerdidas aoRestaurar={() => setRestaurando(true)} />;
+  return <Entrar />;
+}
+
+function Cabecalho({ titulo, texto }: { titulo: string; texto: string }) {
+  return (
+    <View style={{ gap: espaco.p, marginTop: espaco.xg }}>
+      <Texto tipo="destaque">{titulo}</Texto>
+      <Texto cor="suave">{texto}</Texto>
+    </View>
+  );
+}
+
+function CriarSenha({ aoRestaurar }: { aoRestaurar: () => void }) {
+  const { abrir } = useSessao();
+  const [temBiometria] = useState(aparelhoTemBiometria);
+  const [senha, setSenha] = useState('');
+  const [confirmacao, setConfirmacao] = useState('');
+  const [biometria, setBiometria] = useState(temBiometria);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  async function criar() {
+    const problema = problemaDaSenha(senha, confirmacao);
+    setErro(problema);
+    if (problema) return;
+    setOcupado(true);
+    try {
+      const banco = await criarCofre(senha);
+      if (biometria) {
+        await ativarBiometria(senha).catch(() =>
+          avisar('Biometria não ativada', 'Você pode ativar depois, em Ajustes.'));
+      }
+      abrir(banco);
+    } catch (e) {
+      setErro(mensagemDe(e));
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <Tela topo>
+      <Cabecalho titulo="Centavo" texto="Seus gastos ficam cifrados neste aparelho e não saem dele. Crie uma senha diferente da que desbloqueia o celular." />
+      <View style={{ gap: espaco.m }}>
+        <CampoDeSenha rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} />
+        <CampoDeSenha rotulo="Repita a senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} onSubmitEditing={criar} />
+        {temBiometria ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: espaco.m }}>
+            <Texto style={{ flex: 1 }}>Abrir com biometria no dia a dia</Texto>
+            <Interruptor rotulo="Abrir com biometria" ligado={biometria} aoMudar={setBiometria} />
+          </View>
+        ) : null}
+        <Texto tipo="nota" cor="suave">Ninguém consegue recuperar esta senha para você. Guarde-a em um lugar seguro, fora deste celular.</Texto>
+      </View>
+      <View>
+        <Botao titulo="Criar senha" aoTocar={criar} ocupado={ocupado} />
+        <Botao titulo="Restaurar um backup" tipo="vazado" aoTocar={aoRestaurar} desativado={ocupado} />
+      </View>
+    </Tela>
+  );
+}
+
+const relogio = (ms: number) => {
+  const s = Math.ceil(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${(s % 60).toString().padStart(2, '0')} s`;
+};
+
+function Entrar() {
+  const { abrir } = useSessao();
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [comBiometria, setComBiometria] = useState(false);
+  const [espera, setEspera] = useState(0);
+  const jaPediu = useRef(false);
+
+  const usarBiometria = useCallback(async () => {
+    try {
+      abrir(await abrirComBiometria());
+    } catch (e) {
+      // Cancelar a leitura não é erro: o campo de senha continua ali.
+      if (e instanceof BiometriaInvalidada) {
+        setComBiometria(false);
+        setErro(e.message);
+      }
+    }
+  }, [abrir]);
+
+  useEffect(() => {
+    if (jaPediu.current) return;
+    jaPediu.current = true;
+    void esperaParaTentar().then(setEspera);
+    void biometriaAtiva().then((ativa) => {
+      setComBiometria(ativa);
+      if (ativa) void usarBiometria();
+    });
+  }, [usarBiometria]);
+
+  useEffect(() => {
+    if (espera <= 0) return;
+    const id = setTimeout(() => void esperaParaTentar().then(setEspera), Math.min(espera, 1000));
+    return () => clearTimeout(id);
+  }, [espera]);
+
+  async function entrar() {
+    if (senha === '' || espera > 0) return;
+    setOcupado(true);
+    setErro(null);
+    try {
+      abrir(await abrirComSenha(senha));
+    } catch (e) {
+      setErro(mensagemDe(e));
+      setSenha('');
+      setEspera(await esperaParaTentar());
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <Tela topo>
+      <Cabecalho titulo="Centavo" texto="Entre para ver seus gastos." />
+      <CampoDeSenha rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} onSubmitEditing={entrar}
+        editable={espera <= 0} erro={espera > 0 ? `Muitas tentativas. Tente de novo em ${relogio(espera)}.` : erro} />
+      <View>
+        <Botao titulo="Entrar" aoTocar={entrar} ocupado={ocupado} desativado={senha === '' || espera > 0} />
+        {comBiometria ? <Botao titulo="Usar biometria" tipo="vazado" aoTocar={usarBiometria} desativado={ocupado} /> : null}
+      </View>
+    </Tela>
+  );
+}
+
+function ChavesPerdidas({ aoRestaurar }: { aoRestaurar: () => void }) {
+  const { reavaliar } = useSessao();
+  async function recomecar() {
+    const certeza = await confirmar('Apagar os dados deste aparelho?', 'Eles já não podem ser abertos, e isto não apaga seus backups.', 'Apagar');
+    if (!certeza) return;
+    await apagarTudo();
+    await reavaliar();
+  }
+  return (
+    <Tela topo>
+      <Cabecalho titulo="Chave perdida" texto="O Android descartou a chave que abre seus dados neste aparelho. Sem ela, nem a sua senha consegue abri-los. Restaure o backup mais recente para continuar." />
+      <View>
+        <Botao titulo="Restaurar um backup" aoTocar={aoRestaurar} />
+        <Botao titulo="Começar do zero" tipo="perigo" aoTocar={recomecar} />
+      </View>
+    </Tela>
+  );
+}
+
+function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
+  const { abrir } = useSessao();
+  const [arquivo, setArquivo] = useState<{ uri: string; nome: string } | null>(null);
+  const [senhaDoBackup, setSenhaDoBackup] = useState('');
+  const [senha, setSenha] = useState('');
+  const [confirmacao, setConfirmacao] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  async function escolher() {
+    const escolha = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+    const item = escolha.assets?.[0];
+    if (item) setArquivo({ uri: item.uri, nome: item.name });
+  }
+
+  async function restaurar() {
+    if (!arquivo) return;
+    const problema = problemaDaSenha(senha, confirmacao);
+    setErro(problema);
+    if (problema) return;
+    setOcupado(true);
+    try {
+      abrir(await restaurarBackup(new File(arquivo.uri), senhaDoBackup, senha));
+    } catch (e) {
+      setErro(mensagemDe(e));
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <Tela topo>
+      <Cabecalho titulo="Restaurar" texto="Escolha o arquivo .centavo que você guardou e digite a senha dele." />
+      <Botao titulo={arquivo ? arquivo.nome : 'Escolher arquivo'} tipo="vazado" aoTocar={escolher} desativado={ocupado} />
+      <View style={{ gap: espaco.m }}>
+        <CampoDeSenha rotulo="Senha do backup" value={senhaDoBackup} onChangeText={setSenhaDoBackup} />
+        <CampoDeSenha rotulo="Nova senha do Centavo neste aparelho" value={senha} onChangeText={setSenha} />
+        <CampoDeSenha rotulo="Repita a nova senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} />
+      </View>
+      <View>
+        <Botao titulo="Restaurar" aoTocar={restaurar} ocupado={ocupado} desativado={!arquivo || senhaDoBackup === ''} />
+        <Botao titulo="Voltar" tipo="vazado" aoTocar={aoVoltar} desativado={ocupado} />
+      </View>
+    </Tela>
+  );
+}
