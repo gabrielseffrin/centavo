@@ -1,0 +1,138 @@
+import type { Banco } from './banco';
+
+const MIGRACOES = [
+  `
+  CREATE TABLE categorias (
+    id INTEGER PRIMARY KEY,
+    nome TEXT NOT NULL COLLATE NOCASE UNIQUE,
+    icone TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK (tipo IN ('gasto', 'receita'))
+  ) STRICT;
+
+  CREATE TABLE meios (
+    id INTEGER PRIMARY KEY,
+    nome TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK (tipo IN ('credito', 'conta', 'dinheiro')),
+    dia_fechamento INTEGER CHECK (dia_fechamento BETWEEN 1 AND 31),
+    dia_vencimento INTEGER CHECK (dia_vencimento BETWEEN 1 AND 31),
+    criado_em TEXT NOT NULL,
+    arquivado INTEGER NOT NULL DEFAULT 0,
+    CHECK ((tipo = 'credito') = (dia_fechamento IS NOT NULL AND dia_vencimento IS NOT NULL))
+  ) STRICT;
+
+  CREATE TABLE lancamentos (
+    id INTEGER PRIMARY KEY,
+    tipo TEXT NOT NULL CHECK (tipo IN ('gasto', 'receita')),
+    descricao TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+    data TEXT NOT NULL,
+    meio_id INTEGER NOT NULL REFERENCES meios (id),
+    categoria_id INTEGER REFERENCES categorias (id) ON DELETE SET NULL,
+    quantidade_parcelas INTEGER NOT NULL DEFAULT 1 CHECK (quantidade_parcelas BETWEEN 1 AND 48),
+    ajuste_fatura INTEGER NOT NULL DEFAULT 0 CHECK (ajuste_fatura BETWEEN -1 AND 1),
+    origem TEXT NOT NULL DEFAULT 'manual' CHECK (origem IN ('manual', 'nota', 'importacao'))
+  ) STRICT;
+  CREATE INDEX lancamentos_por_data ON lancamentos (data);
+
+  -- Cada parcela pesa no mês em que o dinheiro sai: o vencimento da fatura, ou o próprio
+  -- mês da compra quando não é crédito.
+  CREATE TABLE parcelas (
+    id INTEGER PRIMARY KEY,
+    lancamento_id INTEGER NOT NULL REFERENCES lancamentos (id) ON DELETE CASCADE,
+    numero INTEGER NOT NULL,
+    valor_centavos INTEGER NOT NULL,
+    competencia TEXT NOT NULL,
+    UNIQUE (lancamento_id, numero)
+  ) STRICT;
+  CREATE INDEX parcelas_por_competencia ON parcelas (competencia);
+
+  CREATE TABLE faturas_pagas (
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    competencia TEXT NOT NULL,
+    paga_em TEXT NOT NULL,
+    PRIMARY KEY (meio_id, competencia)
+  ) STRICT;
+
+  CREATE TABLE preferencias (chave TEXT PRIMARY KEY, valor TEXT NOT NULL) STRICT;
+
+  INSERT INTO categorias (nome, icone, tipo) VALUES
+    ('Mercado', 'cart-outline', 'gasto'),
+    ('Restaurante', 'restaurant-outline', 'gasto'),
+    ('Transporte', 'car-outline', 'gasto'),
+    ('Casa', 'home-outline', 'gasto'),
+    ('Saúde', 'medkit-outline', 'gasto'),
+    ('Lazer', 'film-outline', 'gasto'),
+    ('Assinaturas', 'repeat-outline', 'gasto'),
+    ('Compras', 'bag-outline', 'gasto'),
+    ('Educação', 'school-outline', 'gasto'),
+    ('Viagem', 'airplane-outline', 'gasto'),
+    ('Outros gastos', 'ellipsis-horizontal-outline', 'gasto'),
+    ('Salário', 'briefcase-outline', 'receita'),
+    ('Estorno', 'arrow-undo-outline', 'receita'),
+    ('Outras receitas', 'add-circle-outline', 'receita');
+  `,
+  `
+  -- Salário e outras entradas que se repetem todo mês. A primeira define o ciclo do Resumo.
+  CREATE TABLE entradas_fixas (
+    id INTEGER PRIMARY KEY,
+    descricao TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+    dia INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 31),
+    fim_de_semana TEXT NOT NULL CHECK (fim_de_semana IN ('antecipa', 'mantem', 'adia')),
+    meio_id INTEGER NOT NULL REFERENCES meios (id),
+    criado_em TEXT NOT NULL
+  ) STRICT;
+
+  -- Liga o que caiu de verdade ao que estava previsto para aquele mês, e só uma vez.
+  ALTER TABLE lancamentos ADD COLUMN entrada_fixa_id INTEGER REFERENCES entradas_fixas (id) ON DELETE SET NULL;
+  ALTER TABLE lancamentos ADD COLUMN entrada_fixa_mes TEXT;
+  CREATE UNIQUE INDEX uma_entrada_por_mes ON lancamentos (entrada_fixa_id, entrada_fixa_mes)
+    WHERE entrada_fixa_id IS NOT NULL;
+  `,
+  `
+  CREATE TABLE investimentos (
+    id INTEGER PRIMARY KEY,
+    nome TEXT NOT NULL,
+    instituicao TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK (tipo IN ('cofrinho', 'cdb')),
+    vencimento TEXT,
+    criado_em TEXT NOT NULL,
+    CHECK (vencimento IS NULL OR tipo = 'cdb')
+  ) STRICT;
+
+  -- O valor atual e o rendimento não são gravados: saem sempre desta sequência, na ordem (data, id).
+  CREATE TABLE registros_de_investimento (
+    id INTEGER PRIMARY KEY,
+    investimento_id INTEGER NOT NULL REFERENCES investimentos (id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('inicial', 'aplicacao', 'resgate', 'atualizacao')),
+    data TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+    total INTEGER NOT NULL DEFAULT 0 CHECK (total IN (0, 1)),
+    CHECK (total = 0 OR tipo = 'resgate')
+  ) STRICT;
+  CREATE INDEX registros_por_investimento ON registros_de_investimento (investimento_id, data, id);
+  CREATE INDEX registros_por_data ON registros_de_investimento (data);
+  CREATE UNIQUE INDEX um_inicial_por_investimento ON registros_de_investimento (investimento_id)
+    WHERE tipo = 'inicial';
+  `,
+];
+
+export const VERSAO_DO_ESQUEMA = MIGRACOES.length;
+
+export async function versaoDoBanco(banco: Banco): Promise<number> {
+  const linha = await banco.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
+  return linha?.user_version ?? 0;
+}
+
+export async function migrar(banco: Banco): Promise<void> {
+  const atual = await versaoDoBanco(banco);
+  if (atual > VERSAO_DO_ESQUEMA) {
+    throw new Error('Estes dados foram gravados por uma versão mais nova do Centavo. Atualize o app.');
+  }
+  for (let versao = atual; versao < VERSAO_DO_ESQUEMA; versao++) {
+    await banco.withTransactionAsync(async () => {
+      await banco.execAsync(MIGRACOES[versao]!);
+      await banco.execAsync(`PRAGMA user_version = ${versao + 1}`);
+    });
+  }
+}
