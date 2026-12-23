@@ -1,0 +1,94 @@
+import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { View } from 'react-native';
+import { descartarRascunhos } from '@/dados/rascunho';
+import { diaCurto } from '@/dominio/datas';
+import { aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva, conferirSenha, desativarBiometria } from '@/seguranca/cofre';
+import { useConsulta, useSessao } from '@/seguranca/Sessao';
+import { confirmar, mensagemDe } from '@/ui/avisos';
+import { Botao, CampoDeSenha, Cartela, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { espaco } from '@/ui/tema';
+
+type Pedido = 'biometria' | 'apagar';
+
+export default function Ajustes() {
+  const { trancar, reavaliar } = useSessao();
+  const [biometria, setBiometria] = useState(false);
+  const [pedido, setPedido] = useState<Pedido | null>(null);
+  const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
+  useEffect(() => { void biometriaAtiva().then(setBiometria); }, []);
+
+  async function mudarBiometria(ligar: boolean) {
+    if (ligar) return setPedido('biometria');
+    await desativarBiometria();
+    setBiometria(false);
+  }
+
+  async function comSenha(senha: string) {
+    if (pedido === 'biometria') {
+      await ativarBiometria(senha);
+      setBiometria(true);
+      setPedido(null);
+      return;
+    }
+    await conferirSenha(senha);
+    const certeza = await confirmar('Apagar tudo deste aparelho?',
+      'Lançamentos, cartões, investimentos e senha serão apagados e não há como desfazer. Backups que você guardou fora daqui continuam valendo.', 'Apagar tudo');
+    if (!certeza) return setPedido(null);
+    await trancar();
+    await apagarTudo();
+    descartarRascunhos();
+    await reavaliar();
+  }
+
+  return (
+    <Tela topo>
+      <Texto tipo="titulo">Ajustes</Texto>
+      <Secao titulo="Proteção">
+        <Cartela>
+          {aparelhoTemBiometria() ? (
+            <Linha icone="finger-print-outline" titulo="Abrir com biometria"
+              detalhe="Uma digital nova no celular desativa esta opção até você digitar a senha."
+              direita={<Interruptor rotulo="Abrir com biometria" ligado={biometria} aoMudar={mudarBiometria} />} />
+          ) : null}
+          <Linha icone="key-outline" titulo="Trocar senha" aoTocar={() => router.push('/senha')} direita={<Icone nome="chevron-forward" />} />
+          <Linha icone="lock-closed-outline" titulo="Trancar agora"
+            detalhe="O Centavo também tranca ao sair da tela e após 3 minutos parado." aoTocar={trancar} />
+        </Cartela>
+      </Secao>
+      <Secao titulo="Dados">
+        <Cartela>
+          <Linha icone="archive-outline" titulo="Fazer backup" aoTocar={() => router.push('/backup')} direita={<Icone nome="chevron-forward" />}
+            detalhe={ultimoBackup?.dia ? `Último em ${diaCurto(ultimoBackup.dia)}` : 'Nenhum feito ainda'} />
+          <Linha icone="pricetags-outline" titulo="Categorias" aoTocar={() => router.push('/categorias')} direita={<Icone nome="chevron-forward" />} />
+          <Linha icone="trash-outline" titulo="Apagar tudo deste aparelho" aoTocar={() => setPedido('apagar')}
+            detalhe="Também é o caminho para restaurar um backup por cima." />
+        </Cartela>
+      </Secao>
+      {pedido ? <PedirSenha key={pedido} motivo={pedido} aoConfirmar={comSenha} aoCancelar={() => setPedido(null)} /> : null}
+    </Tela>
+  );
+}
+
+function PedirSenha({ motivo, aoConfirmar, aoCancelar }: {
+  motivo: Pedido; aoConfirmar: (senha: string) => Promise<void>; aoCancelar: () => void;
+}) {
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  async function confirmarSenha() {
+    setOcupado(true);
+    try { await aoConfirmar(senha); } catch (e) { setErro(mensagemDe(e)); setSenha(''); }
+    setOcupado(false);
+  }
+  return (
+    <Cartela style={{ paddingVertical: espaco.m, gap: espaco.p }}>
+      <CampoDeSenha autoFocus rotulo={motivo === 'biometria' ? 'Digite a senha para ativar a biometria' : 'Digite a senha para apagar tudo'}
+        value={senha} onChangeText={setSenha} erro={erro} />
+      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+        <Botao titulo="Cancelar" tipo="vazado" aoTocar={aoCancelar} desativado={ocupado} />
+        <Botao titulo="Continuar" tipo={motivo === 'apagar' ? 'perigo' : 'vazado'} aoTocar={confirmarSenha} ocupado={ocupado} desativado={senha === ''} />
+      </View>
+    </Cartela>
+  );
+}
