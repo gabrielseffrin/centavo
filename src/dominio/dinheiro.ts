@@ -22,6 +22,8 @@ export function comTecla(valor: Centavos, tecla: Tecla): Centavos {
   return novo <= MAIOR_VALOR ? novo : valor;
 }
 
+export const MAXIMO_DE_PARCELAS = 48;
+
 /** Divide sem perder centavos; a sobra vai para a primeira parcela, como fazem os cartões. */
 export function dividirEmParcelas(total: Centavos, quantidade: number): Centavos[] {
   if (!Number.isInteger(quantidade) || quantidade < 1) {

@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { entradasAConfirmar, faturasDeAgora, regraDoCiclo, resumo as carregarResumo, type EntradaDoPeriodo } from '@/dados/panorama';
 import { paraRetomar, prepararNovo, rascunho } from '@/dados/rascunho';
@@ -7,6 +7,7 @@ import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type C
 import { formatarReais } from '@/dominio/dinheiro';
 import { acompanhar, descreverVencimento, pedeAtencao } from '@/dominio/investimento';
 import { somarDias } from '@/dominio/periodo';
+import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { confirmar } from '@/ui/avisos';
 import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
@@ -26,8 +27,12 @@ export default function Resumo() {
   const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
 
   const investimentos = useConsulta((r) => r.investimentos());
+  const doBanco = useConsulta(async (r) => ({ novas: await r.quantasParaConferir(), problema: (await ultimaBusca(r)).problemas[0] }));
+  const repo = useRepositorio();
+  // Sem internet, ou se o app trancar no meio, a próxima abertura busca.
+  useEffect(() => { buscarCompras(repo).catch(() => {}); }, [repo]);
 
-  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup) return null;
+  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup || !doBanco) return null;
 
   const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, porCategoria, proximos } = resumo;
   const emAndamento = pendente && ([pendente.dados.descricao, pendente.dados.valor > 0 ? formatarReais(pendente.dados.valor) : '']
@@ -62,6 +67,19 @@ export default function Resumo() {
             <Botao titulo="Descartar" tipo="perigo" aoTocar={() => { rascunho.descartar(); setPendente(null); }} />
             <Botao titulo="Continuar" tipo="vazado" aoTocar={() => router.push('/lancamento')} />
           </View>
+        </Cartela>
+      ) : null}
+
+      {doBanco.novas > 0 || doBanco.problema ? (
+        <Cartela>
+          {doBanco.novas > 0 ? (
+            <Linha icone="business-outline" titulo={doBanco.novas === 1 ? '1 compra para conferir' : `${doBanco.novas} compras para conferir`}
+              detalhe="Vieram do banco e ainda não foram lançadas" aoTocar={() => router.push('/banco')} direita={<Icone nome="chevron-forward" />} />
+          ) : null}
+          {doBanco.problema ? (
+            <Linha icone="alert-circle-outline" titulo="O banco precisa de atenção" detalhe={doBanco.problema} aoTocar={() => router.push('/pluggy')}
+              direita={<Icone nome="chevron-forward" />} />
+          ) : null}
         </Cartela>
       ) : null}
 

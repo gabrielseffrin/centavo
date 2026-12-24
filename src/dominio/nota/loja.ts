@@ -48,7 +48,7 @@ function pareceNome(trecho: string): boolean {
     !MAQUININHA.test(limpo) && !ehDaMaquininha(fileira(trecho)) && !tem(fileira(trecho), ...NAO_E_NOME);
 }
 
-const comoNome = (trecho: string) => trecho.replace(/\s{2,}.*$/, '').replace(FILIAL, '').replace(SOCIEDADE, '').replace(/[\s,.:-]+$/, '').replace(/^[^\p{L}\d]+/u, '').trim()
+export const comoNome = (trecho: string) => trecho.replace(/\s{2,}.*$/, '').replace(FILIAL, '').replace(SOCIEDADE, '').replace(/[\s,.:-]+$/, '').replace(/^[^\p{L}\d]+/u, '').trim()
   .toLocaleLowerCase('pt-BR')
   .replace(/(^|\s)(\p{L})/gu, (_, antes: string, letra: string) => antes + letra.toLocaleUpperCase('pt-BR'))
   .replace(/\s(De|Da|Do|Das|Dos|E)(?=\s)/g, (p) => p.toLowerCase());

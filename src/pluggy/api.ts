@@ -1,4 +1,8 @@
 import { fetch } from 'expo/fetch';
+import { PARCELA_NO_FIM, type Transacao } from '@/dominio/comprasDoBanco';
+import type { Dia } from '@/dominio/datas';
+import { MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
+import { semAcento } from '@/dominio/nota/palavras';
 
 /** O mesmo de `app.config.ts`: o Android barra qualquer outro. */
 export const ENDERECO = 'https://api.pluggy.ai';
@@ -36,6 +40,8 @@ const momento = (valor: unknown): Date | null => {
   const data = new Date(texto(valor) ?? NaN);
   return Number.isNaN(data.getTime()) ? null : data;
 };
+
+const numero = (valor: unknown): number | null => (typeof valor === 'number' && Number.isFinite(valor) ? valor : null);
 
 async function pedir(caminho: string, cabecalhos: Record<string, string>, corpo?: object): Promise<{ status: number; dados: Campos }> {
   const cancelamento = new AbortController();
@@ -80,14 +86,94 @@ export type ContaNoBanco = { id: string; tipo: 'credito' | 'poupanca' | 'conta';
 /** O normal é a Pluggy atualizar todo dia. */
 const PARADA_MS = 3 * 24 * 60 * 60 * 1000;
 
-function lerSituacao({ status, executionStatus }: Campos, atualizadaEm: Date | null): Situacao {
+function lerSituacao({ status, executionStatus, statusDetail, createdAt }: Campos, atualizadaEm: Date | null): Situacao {
   if (status === 'UPDATED') {
-    if (executionStatus === 'PARTIAL_SUCCESS') return 'parcial';
-    return atualizadaEm && Date.now() - atualizadaEm.getTime() > PARADA_MS ? 'parada' : 'em-dia';
+    const velha = (data: Date | null) => data !== null && Date.now() - data.getTime() > PARADA_MS;
+    // No limite mensal do banco, a conexão segue se atualizando, mas as compras não vêm.
+    const semCompras = ['accounts', 'creditCards', 'transactions'].map((parte) => campos(campos(statusDetail)[parte]))
+      .some((parte) => parte.isUpdated === false && velha(momento(parte.lastUpdatedAt) ?? momento(createdAt)));
+    if (semCompras || velha(atualizadaEm)) return 'parada';
+    return executionStatus === 'PARTIAL_SUCCESS' ? 'parcial' : 'em-dia';
   }
   if (status === 'UPDATING') return 'atualizando';
   if (status !== 'OUTDATED') return 'autorizar';
   return executionStatus === 'ACCOUNT_NEEDS_ACTION' || executionStatus === 'USER_AUTHORIZATION_PENDING' ? 'no-banco' : 'falhou';
+}
+
+/** Meia-noite em ponto, em UTC, é um dia sem hora. O resto é um instante, que passa para o horário de Brasília. */
+function diaNoBrasil(valor: unknown): Dia | null {
+  const [cru, instante] = [texto(valor), momento(valor)];
+  if (!cru || !instante) return null;
+  return /^[\d-]{10}(T00:00:00(\.\d+)?Z)?$/.test(cru) ? cru.slice(0, 10) : new Date(instante.getTime() - 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+const FATURA_NO_CARTAO = /^(PAGAMENTO|PAGTO|PGTO)\b/;
+const FATURA_NA_CONTA = /\b(PAGAMENTO|PAGTO|PGTO)( DE)? CARTAO DE CREDITO\b|\bFATURA (PAGA|(DO |DE )?CARTAO)\b|^(PAGAMENTO|PAGTO|PGTO|DEBITO AUTOMATICO)( DE)? FATURA$/;
+/** Com um nome depois, pode ser a conta de luz ou de telefone. */
+const TALVEZ_FATURA = /^(PAGAMENTO|PAGTO|PGTO|DEBITO AUTOMATICO)( DE)? FATURA\b/;
+const GUARDADO = String.raw`\b(APLICACAO|APLIC|COFRINHOS?|CDB|RDB|LCI|LCA|TESOURO DIRETO|POUPANCA)\b`;
+const TALVEZ_GUARDADO = new RegExp(GUARDADO);
+/** Só palavras do próprio banco antes. Depois de outras, como em "BOLETO LCA CONTABILIDADE", pode ser o nome de quem recebeu. */
+const SO_GUARDADO = new RegExp(String.raw`^((SAIDA|APL|INT|INVEST[A-Z]*|TRANSF|TRANSFERENCIA|TBI|DEBITO|DEB|DEPOSITO|DEP|DINHEIRO|GUARDADO|RESERVADO|CC|PARA|NO|NA|EM|O|A) )*${GUARDADO}`);
+/** O Mercado Pago mostra a ida e a volta do cofrinho como saídas da conta. */
+const COFRINHO = /^DINHEIRO (RESERVADO|RETIRADO)\b/;
+const OPERACOES_DE_GUARDAR = ['TRANSFERENCIA_SALDO_RESERVADO', 'RESGATE_APLIC_FINANCEIRA', 'RENDIMENTO_APLIC_FINANCEIRA'];
+
+function porQueFicaDeFora(t: Campos, noCartao: boolean, gasto: boolean): Transacao['motivo'] {
+  const descricao = semAcento(texto(t.description) ?? '');
+  if (noCartao) return !gasto && (t.operationType === 'PAGAMENTO_FATURA' || FATURA_NO_CARTAO.test(descricao)) ? 'fatura' : null;
+  if (FATURA_NA_CONTA.test(descricao)) return 'fatura';
+  if (OPERACOES_DE_GUARDAR.includes(texto(t.operationType) ?? '') || (COFRINHO.test(descricao) && t.operationType !== 'SAQUE')) return 'guardado';
+  const [pagou, recebeu] = [campos(t.paymentData).payer, campos(t.paymentData).receiver]
+    .map((quem) => texto(campos(campos(quem).documentNumber).value)?.replace(/\D/g, ''));
+  if (pagou && pagou === recebeu) return 'transferencia';
+  if (TALVEZ_FATURA.test(descricao)) return 'talvez-fatura';
+  return SO_GUARDADO.test(descricao) ? 'guardado' : TALVEZ_GUARDADO.test(descricao) ? 'talvez-guardado' : null;
+}
+
+function lerParcela(cartao: Campos, descricao: string): { parcela: number; parcelas: number; duvida: boolean } {
+  const umaSo = { parcela: 1, parcelas: 1, duvida: false };
+  if (cartao.paymentType === 'SINGLE' || cartao.paymentType === 'A_VISTA') return umaSo;
+  const serve = (parcela: number | null, parcelas: number | null) =>
+    parcela !== null && parcelas !== null && parcelas >= 2 && parcelas <= MAXIMO_DE_PARCELAS && parcela >= 1 && parcela <= parcelas;
+  const [parcela, parcelas] = [numero(cartao.installmentNumber), numero(cartao.totalInstallments)];
+  if (serve(parcela, parcelas)) return { parcela: parcela!, parcelas: parcelas!, duvida: false };
+  // Sem os campos, o número pode estar no fim do nome. Mas "05/10" também pode ser uma data: fica para conferir.
+  const [, um, dois] = PARCELA_NO_FIM.exec(descricao) ?? [];
+  const noNome = serve(Number(um), Number(dois));
+  if (parcelas === 1 && (parcela ?? 1) === 1) return { ...umaSo, duvida: noNome };
+  if (noNome) return { parcela: Number(um), parcelas: Number(dois), duvida: true };
+  return { ...umaSo, duvida: (parcelas ?? 1) > 1 || (parcela ?? 1) > 1 };
+}
+
+/** Null para o que não se lê, e para o que entra na conta: salário e Pix recebido não são compra. */
+function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
+  const [id, data, quantia] = [texto(t.id), diaNoBrasil(t.date), numero(t.amount)];
+  const emReais = !texto(t.currencyCode) || t.currencyCode === 'BRL';
+  const valor = Math.round(Math.abs((emReais ? null : numero(t.amountInAccountCurrency)) ?? quantia ?? 0) * 100);
+  if (!id || !data || !quantia || valor === 0) return null;
+  // No cartão, o gasto é positivo; na conta, é negativo.
+  const gasto = t.type === 'DEBIT' || (t.type !== 'CREDIT' && quantia > 0 === noCartao);
+  if (!noCartao && !gasto) return null;
+  const cartao = noCartao ? campos(t.creditCardMetadata) : {};
+  const descricao = texto(t.description) ?? texto(t.descriptionRaw) ?? 'Compra';
+  const { parcela, parcelas, duvida } = noCartao && gasto ? lerParcela(cartao, descricao) : { parcela: 1, parcelas: 1, duvida: false };
+  const pendente = t.status === 'PENDING';
+
+  let compradaEm: Dia | null = data;
+  if (parcelas > 1) {
+    const [pelaCompra, peloInstante] = [diaNoBrasil(cartao.purchaseDate), diaNoBrasil(cartao.transactionDateTime)];
+    // Já cobrada, o Itaú pode repetir o dia da cobrança no lugar do dia da compra.
+    const repetiu = (dia: Dia | null) => parcela > 1 && !pendente && dia === data;
+    compradaEm = [pelaCompra, peloInstante].find((dia) => dia && !repetiu(dia)) ?? (parcela === 1 ? data : null);
+  }
+  const semReais = !emReais && numero(t.amountInAccountCurrency) === null;
+  const ramo = numero(cartao.payeeMCC);
+  return {
+    id, tipo: gasto ? 'gasto' : 'receita', descricao, valor, data, compradaEm, parcela, parcelas, pendente,
+    ramo: ramo ? String(ramo) : null,
+    motivo: porQueFicaDeFora(t, noCartao, gasto) ?? (semReais ? 'moeda' : duvida ? 'parcelas' : null),
+  };
 }
 
 /** De propósito, só lê: aqui não há como criar, mudar nem apagar nada na conta da Pluggy. */
@@ -140,5 +226,23 @@ export class Pluggy {
         final: /\d{4}$/.exec(texto(conta.number)?.replace(/\D/g, '') ?? '')?.[0] ?? null,
       } satisfies ContaNoBanco];
     });
+  }
+
+  /** Tudo o que há na conta desde um dia, com as parcelas futuras. Se uma página falhar, falha tudo: uma lista pela metade pareceria inteira. */
+  async transacoes(contaId: string, desde: Dia, noCartao: boolean): Promise<Transacao[]> {
+    const lidas = new Map<string, Transacao>();
+    const filtros = `accountId=${encodeURIComponent(contaId)}&dateFrom=${desde}`;
+    const paginas = new Set<string>();
+    for (let pagina: string | null = ''; pagina !== null;) {
+      const { results, next } = await this.ler(`/v2/transactions?${filtros}${pagina && `&after=${pagina}`}`);
+      if (!Array.isArray(results)) throw new FalhaDaPluggy('recusou');
+      for (const lida of results.map((t) => lerTransacao(campos(t), noCartao))) if (lida) lidas.set(lida.id, lida);
+      // `next` traz o endereço da próxima página, mas pode perder o filtro de data: só interessa o marcador.
+      const seguinte = /[?&]after=([^&]+)/.exec(texto(next) ?? '')?.[1] ?? null;
+      if (texto(next) && (!seguinte || paginas.has(seguinte))) throw new FalhaDaPluggy('recusou');
+      if (seguinte) paginas.add(seguinte);
+      pagina = seguinte;
+    }
+    return [...lidas.values()];
   }
 }

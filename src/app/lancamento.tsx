@@ -4,14 +4,16 @@ import { View } from 'react-native';
 import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
   ehCartao, ehConvenio, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
-  type EntradaRecebida, type Meio,
+  type EntradaRecebida, type Lancamento, type Meio,
 } from '@/dados/repositorio';
+import { parecidos } from '@/dominio/comprasDoBanco';
 import { diaCurto, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
-import { dividirEmParcelas, formatarReais } from '@/dominio/dinheiro';
+import { dividirEmParcelas, formatarReais, MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
-import { diaDoPagamento, mesDoDesconto } from '@/dominio/periodo';
+import { diaDoPagamento, mesDoDesconto, somarDias } from '@/dominio/periodo';
 import type { AConferir, Duvida } from '@/nota/preencher';
 import { enviarLeitura } from '@/nota/relatorio';
+import { comprasParaLancar, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
@@ -19,12 +21,11 @@ import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Escolha, Linha, Seca
 import { escolherDia } from '@/ui/escolherDia';
 import { espaco } from '@/ui/tema';
 
-const MAXIMO_DE_PARCELAS = 48;
 const CAMPOS: Record<keyof AConferir, string> = { valor: 'valor', descricao: 'descrição', meioId: 'pagamento', data: 'data', parcelas: 'parcelas' };
 
 export default function TelaDeLancamento() {
   /** `foto` muda a cada leitura da câmera: o formulário recomeça do topo, com o que ela deixou no rascunho. */
-  const { id, foto } = useLocalSearchParams<{ id?: string; foto?: string }>();
+  const { id, foto, compra: compraId } = useLocalSearchParams<{ id?: string; foto?: string; compra?: string }>();
   const carregado = useConsulta(async (r) => {
     const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca] = await Promise.all([
       r.meios(), r.categorias(), id ? r.lancamento(Number(id)) : null, r.preferencia('ultimo-meio'),
@@ -33,23 +34,29 @@ export default function TelaDeLancamento() {
     // Uma compra continua podendo ser corrigida depois que o cartão ou o convênio dela saiu da lista.
     const arquivado = existente && !ativos.some((m) => m.id === existente.meioId) ? await r.meio(existente.meioId) : null;
     const meios = arquivado ? [...ativos, arquivado] : ativos;
-    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca };
-  }, [id]);
+    const compra = compraId ? (await comprasParaLancar(r)).find((c) => c.id === Number(compraId)) ?? null : null;
+    const ligada = compra?.lancamentoId ? await r.lancamento(compra.lancamentoId) : null;
+    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada };
+  }, [id, compraId]);
 
   return (
     <>
       <Stack.Screen options={{ title: id ? 'Editar lançamento' : 'Novo lançamento' }} />
-      {carregado ? <Formulario key={foto} id={id ? Number(id) : null} {...carregado} /> : null}
+      {carregado && compraId && !carregado.compra ? <Tela><Texto>O banco mudou esta compra. Volte à lista e abra de novo.</Texto></Tela>
+        : carregado ? <Formulario key={foto} id={id ? Number(id) : null} {...carregado} /> : null}
     </>
   );
 }
 
-function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca }: {
+/** `compra` veio do banco, e `ligada` é o lançamento que ela já tem. */
+function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada }: {
   id: number | null; meios: Meio[]; categorias: Categoria[]; existente: DadosDoLancamento | null; ultimoMeio: number | null;
-  entradas: EntradaFixa[]; recebidas: EntradaRecebida[]; cobranca: Cobranca | null;
+  entradas: EntradaFixa[]; recebidas: EntradaRecebida[]; cobranca: Cobranca | null; compra: CompraParaLancar | null; ligada: Lancamento | null;
 }) {
   const repo = useRepositorio();
-  const [emEdicao, setEmEdicao] = useState<RascunhoDeLancamento>(() => (id === null ? rascunho.ler() : null) ?? {
+  const avulso = id === null && !compra;
+  const daCompra = compra && { dados: compra.dados, nota: null, conferir: conferirDaCompra(compra), digitado: {} };
+  const [emEdicao, setEmEdicao] = useState<RascunhoDeLancamento>(() => (avulso ? rascunho.ler() : daCompra) ?? {
     dados: existente ?? {
       tipo: 'gasto', descricao: '', valor: 0, data: hoje(),
       meioId: (meios.find((m) => m.id === ultimoMeio) ?? meios[0])?.id ?? 0,
@@ -60,10 +67,20 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   const { dados, nota, conferir } = emEdicao;
   const [mudouOMes, setMudouOMes] = useState(false);
   const [ocupado, setOcupado] = useState(false);
-  useEffect(() => { if (id === null) rascunho.guardar(emEdicao); }, [id, emEdicao]);
-  const igual = useConsulta(
-    async (r) => (id === null && dados.tipo === 'gasto' && dados.valor > 0 ? r.gastoIgual(dados, nota?.cnpj ?? null) : null),
-    [id, dados.tipo, dados.valor, dados.data, nota]);
+  // A busca pode terminar com o formulário aberto e trazer outro valor.
+  const [aoAbrir] = useState(compra);
+  // Em outra moeda, a lista não tinha o valor em reais para comparar com o que já foi lançado.
+  const semReais = aoAbrir?.motivo === 'moeda' && !aoAbrir.lancamentoId ? aoAbrir : null;
+  useEffect(() => { if (avulso) rascunho.guardar(emEdicao); }, [avulso, emEdicao]);
+  const jaLancados = useConsulta(async (r) => {
+    const { valor, data } = dados;
+    if (valor === 0) return null;
+    if (semReais) return { valor, data, achados: parecidos({ ...semReais, ...dados, dia: data, motivo: null }, await r.lancamentosLivres(somarDias(data, -3))) };
+    const igual = avulso && dados.tipo === 'gasto' ? await r.gastoIgual(dados, nota?.cnpj ?? null) : null;
+    return { valor, data, achados: igual ? [igual] : [] };
+  }, [semReais, avulso, dados.tipo, dados.valor, dados.data, dados.meioId, dados.parcelas, nota]);
+  // Enquanto a consulta não termina, a resposta ainda é do valor anterior.
+  const iguais = !ocupado && jaLancados?.valor === dados.valor && jaLancados.data === dados.data ? jaLancados.achados : [];
 
   /** Quem mexe em um campo já o conferiu. Escolher uma das opções mantém as outras à vista, para poder trocar. */
   const mudar = (parte: Partial<DadosDoLancamento>) => setEmEdicao((e) => ({
@@ -101,7 +118,9 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         categoriaId: categoria?.id ?? null,
         descricao: dados.descricao.trim() || categoria?.nome || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
       };
-      if (id === null) {
+      if (aoAbrir) {
+        await repo.lancarCompra(aoAbrir, prontos);
+      } else if (id === null) {
         await repo.criarLancamento(prontos, nota);
         rascunho.descartar();
       } else {
@@ -117,11 +136,23 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   async function ficarComOQueExiste(existenteId: number) {
     setOcupado(true);
     try {
+      if (compra) await repo.ligarCompra(compra.id, existenteId);
       if (nota) await repo.completarComNota(existenteId, nota);
-      rascunho.descartar();
+      if (avulso) rascunho.descartar();
       router.back();
     } catch (e) {
       avisar('Não foi possível guardar', mensagemDe(e));
+      setOcupado(false);
+    }
+  }
+
+  async function sairDepoisDe(tarefa: () => Promise<void>) {
+    setOcupado(true);
+    try {
+      await tarefa();
+      router.back();
+    } catch (e) {
+      avisar('Não foi possível salvar', mensagemDe(e));
       setOcupado(false);
     }
   }
@@ -133,8 +164,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   async function remover() {
     const parcelado = parcelas > 1 ? ` Todas as parcelas saem ${convenio ? 'dos descontos' : 'das faturas'}.` : '';
     if (!(await confirmar('Apagar este lançamento?', `Não dá para desfazer.${parcelado}`, 'Apagar'))) return;
-    await repo.removerLancamento(id!);
-    router.back();
+    await sairDepoisDe(() => repo.removerLancamento(id!));
   }
 
   // Enquanto a cobrança não muda, vale a que está gravada, mesmo que o cartão ou Ajustes tenha mudado depois.
@@ -206,7 +236,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
 
   return (
     <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={dados.valor === 0 || !meio} />}>
-      {id === null ? (
+      {avulso ? (
         <Stack.Screen options={{
           headerRight: () => (
             <BotaoDeIcone nome="camera-outline" rotulo={nota ? 'Fotografar de novo' : 'Fotografar a nota'}
@@ -219,6 +249,12 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
           {falta ? `Lido da foto. Falta conferir: ${falta}.` : 'Lido da foto. Confira com o papel antes de salvar.'}
         </Texto>
       ) : null}
+      {compra ? (
+        <Texto tipo="nota" cor={falta ? 'alerta' : 'suave'}>
+          {`No banco: “${compra.descricao}”.${falta ? ` Falta conferir: ${falta}.` : ''}${ligada
+            ? ` Já está ligada a ${ligada.descricao}, ${formatarReais(ligada.valor)} em ${diaCurto(ligada.data)}. Salvar aqui cria outro lançamento.` : ''}`}
+        </Texto>
+      ) : null}
       <Escolha valor={dados.tipo} aoEscolher={(tipo) => mudar({ tipo })}
         opcoes={[{ valor: 'gasto', rotulo: 'Gasto' }, { valor: 'receita', rotulo: cartao || convenio ? 'Estorno' : meio?.tipo === 'vale' ? 'Recarga' : 'Receita' }]} />
 
@@ -228,15 +264,16 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         <AvisoDeDuvida de={conferir.valor} atual={dados.valor} mostrar={formatarReais} aoEscolher={(valor) => mudar({ valor })} />
       </View>
 
-      {igual && !ocupado && igual.valor === dados.valor && igual.data === dados.data ? (
-        <Cartela>
-          <Linha icone="copy-outline" titulo="Já existe um gasto igual"
-            detalhe={`${igual.descricao}, ${formatarReais(igual.valor)} em ${igual.meioNome}, no mesmo dia.`} />
+      {iguais.map((igual) => (
+        <Cartela key={igual.id}>
+          <Linha icone="copy-outline" titulo={`Já existe um lançamento ${igual.valor === dados.valor ? 'igual' : 'parecido'}`}
+            detalhe={`${igual.descricao}, ${formatarReais(igual.valor)} em ${meios.find((m) => m.id === igual.meioId)?.nome ?? 'outro cartão'}, ${
+              igual.data === dados.data ? 'no mesmo dia' : `em ${diaCurto(igual.data)}${avulso ? ', vindo do banco' : ''}`}.`} />
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
             <Botao titulo="É o mesmo, não salvar" tipo="vazado" aoTocar={() => void ficarComOQueExiste(igual.id)} />
           </View>
         </Cartela>
-      ) : null}
+      ))}
 
       <View style={{ gap: espaco.p }}>
         <Campo rotulo="Descrição" placeholder="Onde ou o quê" value={dados.descricao} maxLength={80}
@@ -276,7 +313,8 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
           opcoes={daVez.map((c) => ({ valor: c.id, rotulo: c.nome, icone: c.icone }))} />
       </Secao>
 
-      {id !== null ? <Botao titulo="Apagar lançamento" tipo="perigo" aoTocar={remover} /> : null}
+      {id !== null ? <Botao titulo="Apagar lançamento" tipo="perigo" aoTocar={remover} desativado={ocupado} /> : null}
+      {compra?.situacao === 'nova' ? <Botao titulo="Deixar de fora" tipo="vazado" aoTocar={() => void sairDepoisDe(() => repo.deixarDeFora(compra.id))} desativado={ocupado} /> : null}
 
       {nota && VERSAO_DE_TESTE ? (
         <Secao titulo="A leitura saiu errada?">

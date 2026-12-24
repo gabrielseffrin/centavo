@@ -28,7 +28,7 @@ As três versões têm identificadores diferentes e não compartilham dados. A d
 - O modo sem criptografia só existe dentro do Expo Go e em desenvolvimento (`src/seguranca/modoDeTeste.ts`). O app instalado se recusa a abrir se o SQLCipher faltar.
 - O backup é cifrado só com a senha escolhida ao gerá-lo (1 milhão de iterações), para poder ser aberto em outro aparelho.
 
-O que isso não cobre: alguém com o app já aberto na mão, quem controlar a conta da Expo que publica as atualizações do app de teste, um aparelho comprometido por root ou malware, e o esquecimento da senha sem biometria nem backup.
+O que isso não cobre: alguém com o app já aberto na mão, quem controlar a conta da Expo que publica as atualizações do app de teste, a Client Secret que ficou na área de transferência depois de copiada, um aparelho comprometido por root ou malware, e o esquecimento da senha sem biometria nem backup.
 
 ## Regras de fatura
 
@@ -59,10 +59,11 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Conexão com o banco
 
-É opcional e, por enquanto, só confere a conexão: as compras ainda não entram nos lançamentos. A pessoa autoriza os bancos no site da [Pluggy](https://passport.pluggy.ai), pelo Open Finance, e cola em Ajustes o Client ID, a Client Secret e o código de cada conexão.
+É opcional. O app traz as compras do cartão e os gastos da conta para a pessoa conferir, e nada entra nos lançamentos sozinho. A pessoa autoriza os bancos no site da [Pluggy](https://passport.pluggy.ai), pelo Open Finance, e cola em Ajustes o Client ID, a Client Secret e o código de cada conexão.
 
+- Uma compra que já foi lançada, à mão ou pela foto, é ligada em vez de somada (`src/dominio/comprasDoBanco.ts`). Na dúvida, o app pergunta. O que ele deixa de fora, como o pagamento da fatura, continua à vista.
 - Os dados passam pelos servidores da Pluggy. O app só lê (`src/pluggy/api.ts`), e a senha do banco nunca passa por ele.
-- **A Pluggy orienta a não guardar a Client Secret em um celular**, porque ela dá acesso total à conta de lá. Aqui cada pessoa usa a própria. Ela fica no `centavo.db`, só é enviada à Pluggy e não entra no backup. Se o aparelho for perdido, gere outra no site e não mantenha a anterior.
+- **A Pluggy orienta a não guardar a Client Secret em um celular**, porque ela dá acesso a todos os bancos liberados em Acesso via API. Aqui cada pessoa usa a própria. Ela fica no `centavo.db`, só é enviada à Pluggy e não entra no backup. Se o aparelho for perdido, gere outra no site e não mantenha a anterior.
 - `plugins/internet-fechada.js` usa o Network Security Config do Android: só os endereços listados em `app.config.ts` completam uma conexão. Isso não alcança código nativo que traga a própria criptografia de rede, e o app não tem nenhum.
 - Por padrão, o Android gravaria as respostas em um cache sem cifra. Todo pedido vai com `Cache-Control: no-store` para impedir isso.
 - No app de teste, Ajustes > Testar o bloqueio de internet confere as duas coisas no próprio aparelho.
@@ -104,5 +105,5 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 - `src/dominio`: regras puras de dinheiro, datas, faturas e senha.
 - `src/dados`: esquema, migrações e consultas.
 - `src/seguranca`: cofre, backup e sessão.
-- `src/pluggy`: leitura da Pluggy e teste do bloqueio de internet.
+- `src/pluggy`: leitura da Pluggy, busca das compras e teste do bloqueio de internet.
 - `src/app` e `src/ui`: telas (Expo Router) e componentes.

@@ -22,7 +22,7 @@ export default function Ajustes() {
   const [testando, setTestando] = useState(false);
   const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
   const convenio = useConsulta(async (r) => (await r.meios()).find(ehConvenio) ?? null);
-  const bancos = useConsulta(async (r) => ((await r.chavesDaPluggy()) ? (await r.conexoes()).map((c) => c.instituicao) : null));
+  const pluggy = useConsulta(async (r) => ({ ligada: (await r.chavesDaPluggy()) !== null, bancos: (await r.conexoes()).map((c) => c.instituicao).join(', ') }));
   useEffect(() => { void biometriaAtiva().then(setBiometria); }, []);
 
   async function testarInternet() {
@@ -78,7 +78,7 @@ export default function Ajustes() {
           <Linha icone="briefcase-outline" titulo="Convênio" aoTocar={() => router.push('/convenio')} direita={<Icone nome="chevron-forward" />}
             detalhe={convenio ? descreverConvenio(convenio) : 'Desligado. Ligue se você compra com desconto em folha.'} />
           <Linha icone="business-outline" titulo="Conexão com o banco" aoTocar={() => router.push('/pluggy')} direita={<Icone nome="chevron-forward" />}
-            detalhe={!bancos ? 'Desligada. É opcional e usa a Pluggy.' : bancos.join(', ') || 'Falta adicionar um banco'} />
+            detalhe={pluggy?.ligada ? pluggy.bancos || 'Falta adicionar um banco' : pluggy?.bancos ? 'Faltam as chaves da Pluggy' : 'Desligada. É opcional e usa a Pluggy.'} />
         </Cartela>
       </Secao>
       <Secao titulo="Dados">

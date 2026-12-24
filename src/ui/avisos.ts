@@ -12,3 +12,13 @@ export function confirmar(titulo: string, texto: string, acao: string): Promise<
     ], { cancelable: true, onDismiss: () => responder(false) });
   });
 }
+
+/** Null se a pessoa desistir. */
+export function escolherEntre<T extends string>(titulo: string, texto: string, opcoes: [T, T]): Promise<T | null> {
+  return new Promise((responder) => {
+    Alert.alert(titulo, texto, [
+      { text: 'Cancelar', style: 'cancel', onPress: () => responder(null) },
+      ...opcoes.map((opcao) => ({ text: opcao, onPress: () => responder(opcao) })),
+    ], { cancelable: true, onDismiss: () => responder(null) });
+  });
+}

@@ -6,6 +6,7 @@ import { arquivoDoBanco, caminhoDe } from '@/seguranca/arquivos';
 import * as cofre from '@/seguranca/cofre';
 import { BackupIlegivel, gerarBackup, limparBackupsTemporarios, restaurarBackup } from '@/seguranca/backup';
 import { Repositorio } from '@/dados/repositorio';
+import { agrupar } from '@/dominio/comprasDoBanco';
 import { acompanhar } from '@/dominio/investimento';
 import { File, Paths } from './falsos/expo-file-system';
 import { esvaziar } from './falsos/expo-secure-store';
@@ -36,6 +37,13 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     await repo.criarInvestimento({ nome: 'CDB', instituicao: 'Itaú', tipo: 'cdb', vencimento: '2030-01-10' }, { valor: 1200000, aplicado: 1000000 });
     await repo.guardarChavesDaPluggy({ clientId: 'CLIENTE-VISIVEL', clientSecret: 'SEGREDO-VISIVEL' });
     await repo.criarConexao('0f0f', 'Banco Inventado');
+    const doBanco = agrupar(['a', 'b'].map((id) => ({
+      id, tipo: 'gasto' as const, descricao: `LOJA ${id}`, valor: 1250, data: '2026-12-20', compradaEm: null, parcela: 1, parcelas: 1, pendente: false, ramo: null, motivo: null,
+    })));
+    await repo.ligarConta({ contaId: 'conta-1', conexaoId: 1, meioId: cartao, desde: '2026-12-01' });
+    await repo.receberDoBanco('conta-1', '2026-11-29', doBanco, '2026-12-22T12:00:00.000Z');
+    await repo.deixarDeFora((await repo.comprasDoBanco())[0]!.id);
+    const comprasAntes = await repo.comprasDoBanco();
     const arquivo = await gerarBackup(repo, "x'00' senha do backup");
     expect(await repo.chavesDaPluggy()).toMatchObject({ clientSecret: 'SEGREDO-VISIVEL' });
     expect(fs.readFileSync(fileURLToPath(arquivo.uri)).includes('CARTAO-VISIVEL')).toBe(false);
@@ -56,6 +64,10 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     expect(acompanhar((await volta.investimentos())[0]!.registros).rendimento).toBe(200000);
     // As chaves da Pluggy não saem do aparelho; o banco adicionado continua anotado.
     expect([await volta.chavesDaPluggy(), (await volta.conexoes()).length]).toEqual([null, 1]);
+    // E o que já foi tratado não volta como novo.
+    expect(await volta.comprasDoBanco()).toEqual(comprasAntes);
+    await volta.receberDoBanco('conta-1', '2026-11-29', doBanco, '2026-12-23T12:00:00.000Z');
+    expect((await volta.comprasDoBanco()).map((c) => c.situacao).sort()).toEqual(['fora', 'nova']);
     await volta.criarMeio('Depois', 'dinheiro', null);
     await volta.fechar();
     const reaberto = new Repositorio(await cofre.abrirComSenha('senha nova'));

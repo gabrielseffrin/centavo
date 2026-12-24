@@ -1,4 +1,4 @@
-import type { Centavos } from '../dinheiro';
+import { MAXIMO_DE_PARCELAS, type Centavos } from '../dinheiro';
 import { ehDaMaquininha, type Documento } from './documento';
 import { lido, perguntar, type Leitura } from './leitura';
 import { tem, type Fileira } from './palavras';
@@ -7,7 +7,6 @@ import { quantias, semVirgula } from './quantias';
 /** `outra`: cartão da própria loja, crediário, cheque. Como vale e convênio, não pode cair na fatura do cartão. */
 export type FormaDePagamento = 'credito' | 'debito' | 'pix' | 'dinheiro' | 'vale' | 'convenio' | 'outra';
 
-const MAXIMO_DE_PARCELAS = 48;
 /** O mais comum em nota fiscal. Quase sempre foi à vista, então pede menos atenção que as outras dúvidas. */
 export const SEM_PARCELAS_NO_PAPEL = 'o papel não diz se foi parcelado';
 

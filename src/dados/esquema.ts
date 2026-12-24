@@ -151,6 +151,49 @@ const MIGRACOES = [
     instituicao TEXT NOT NULL
   ) STRICT;
   `,
+  `
+  -- Em qual cartão ou conta do app entra cada conta do banco, e a partir de que dia.
+  CREATE TABLE pluggy_contas (
+    conta_id TEXT PRIMARY KEY,
+    conexao_id INTEGER NOT NULL REFERENCES pluggy_conexoes (id) ON DELETE CASCADE,
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    desde TEXT NOT NULL,
+    -- Os dados da Pluggy que já foram lidos até o fim. Enquanto ela não atualizar, não há o que buscar.
+    lida_em TEXT
+  ) STRICT;
+
+  -- Cada compra que o banco mostrou, com as parcelas juntas. \`conta_id\` pode ser de uma conexão que já não existe:
+  -- quem reconecta o banco não pode ver de novo o que já tratou. Lançada sem lançamento é a que a pessoa apagou depois.
+  -- AUTOINCREMENT: o número de uma que o banco retirou não pode voltar em outra enquanto a tela está aberta.
+  CREATE TABLE compras_do_banco (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conta_id TEXT NOT NULL,
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    tipo TEXT NOT NULL CHECK (tipo IN ('gasto', 'receita')),
+    descricao TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+    parcelas INTEGER NOT NULL,
+    dia TEXT NOT NULL,
+    pendente INTEGER NOT NULL CHECK (pendente IN (0, 1)),
+    ramo TEXT,
+    motivo TEXT,
+    situacao TEXT NOT NULL CHECK (situacao IN ('nova', 'lancada', 'fora')),
+    lancamento_id INTEGER REFERENCES lancamentos (id) ON DELETE SET NULL,
+    -- O dia em que deixou de ser nova, para a pessoa poder rever por um tempo.
+    tratada_em TEXT,
+    -- A outra compra que estava na pergunta quando a pessoa decidiu esta. Sem REFERENCES: o banco pode retirar a outra.
+    respondida_com INTEGER,
+    -- Não veio na última leitura: o banco desistiu dela, ou vai mandá-la de novo com outro código.
+    sumiu INTEGER NOT NULL DEFAULT 0 CHECK (sumiu IN (0, 1))
+  ) STRICT;
+  CREATE INDEX compras_do_banco_por_lancamento ON compras_do_banco (lancamento_id);
+
+  CREATE TABLE transacoes_do_banco (
+    id TEXT PRIMARY KEY,
+    compra_id INTEGER NOT NULL REFERENCES compras_do_banco (id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX transacoes_por_compra ON transacoes_do_banco (compra_id);
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;
