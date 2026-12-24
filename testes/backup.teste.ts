@@ -57,6 +57,8 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
       reservas: [], lidosEm: '2026-12-22T12:00:00.000Z', investimentosDe: '2026-12-22', dadosDe: '2026-12-22',
     });
     const posicoesAntes = await repo.posicoes();
+    const historico = (r: Repositorio) => r.exclusivo((b) => b.getAllAsync('SELECT * FROM historico_das_posicoes', []));
+    const historicoAntes = await historico(repo);
     const comprasAntes = await repo.comprasDoBanco();
     const [partesAntes, donosAntes] = [await repo.partesDasFaturas(), await repo.donosDosFinais()];
     const arquivo = await gerarBackup(repo, "x'00' senha do backup");
@@ -81,6 +83,8 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     expect([await volta.chavesDaPluggy(), (await volta.conexoes()).length]).toEqual([null, 1]);
     expect(posicoesAntes).toMatchObject([{ id: 'p1', dia: '2026-12-21' }]);
     expect(await volta.posicoes()).toEqual(posicoesAntes);
+    expect(historicoAntes).toMatchObject([{ posicao_id: 'p1', dia: '2026-12-21', liquido_centavos: 150000 }]);
+    expect(await historico(volta)).toEqual(historicoAntes);
     expect(partesAntes).toMatchObject([{ nome: 'Ana', valor: 5000, recebido: 2000 }]);
     expect([await volta.partesDasFaturas(), await volta.donosDosFinais()]).toEqual([partesAntes, donosAntes]);
     // E o que já foi tratado não volta como novo.

@@ -710,6 +710,110 @@ describe('como aparece', () => {
   });
 });
 
+describe('o histórico', () => {
+  const guardado = async () => (await banco.getAllAsync<{ id: string; dia: string; valor: number }>(
+    `SELECT posicao_id AS id, dia, COALESCE(liquido_centavos, bruto_centavos) AS valor FROM historico_das_posicoes ORDER BY dia, posicao_id`, []))
+    .map((h) => [h.dia, h.id, h.valor]);
+
+  it('guarda o valor de cada dia, e fica com o último quando o dia se repete', async () => {
+    investimentos = [cdb('a', 100, 90), fundo({ balance: 0, amount: 50 })];
+    await buscar();
+    investimentos = [cdb('a', 101, 90), fundo({ balance: 0, amount: 50 })];
+    item.lastUpdatedAt = `${HOJE}T09:00:00.000Z`;
+    await buscar();
+    passarPara('2026-12-26');
+    investimentos = [cdb('a', 102, 90, { date: emUTC('2026-12-26') }), cdb('u', 9, 9, { currencyCode: 'USD' })];
+    await buscar();
+    expect(await guardado()).toEqual([['2026-12-23', 'a', 10100], ['2026-12-23', 'f', 5000], ['2026-12-26', 'a', 10200]]);
+  });
+
+  it('o que acabou ganha um zero só, e volta a contar se voltar', async () => {
+    investimentos = [cdb('a', 100, 90), cdb('b', 200, 200)];
+    await buscar();
+    for (const dia of ['2026-12-26', '2026-12-27']) {
+      passarPara(dia);
+      investimentos = [cdb('a', 0, 0, { status: 'TOTAL_WITHDRAWAL', quantity: 0 }), cdb('n', 0, 0, { status: 'TOTAL_WITHDRAWAL', quantity: 0 }), cdb('b', 200, 200)];
+      await buscar();
+    }
+    expect((await guardado()).filter(([, id]) => id !== 'b')).toEqual([['2026-12-23', 'a', 10000], ['2026-12-26', 'a', 0]]);
+    passarPara('2026-12-28');
+    investimentos = [cdb('a', 100, 90, { date: emUTC('2026-12-28') }), cdb('b', 200, 200)];
+    await buscar();
+    expect((await guardado()).at(-1)).toEqual(['2026-12-28', 'a', 10000]);
+  });
+
+  it('autorizar o banco de novo mantém o que já foi guardado, e tirar o banco apaga', async () => {
+    await buscar();
+    await repo.trocarConexao(1, 'item-novo');
+    passarPara('2026-12-26');
+    investimentos = [cdb('novo', 300, 300, { date: emUTC('2026-12-26') })];
+    await buscar();
+    expect((await guardado()).map(([dia, id, valor]) => (valor ? id : `${dia} ${id}`)))
+      .toEqual(['a', 'b', 'c', '2026-12-26 a', '2026-12-26 b', '2026-12-26 c', 'novo']);
+    expect(await repo.posicoes()).toMatchObject([{ id: 'novo' }]);
+    await repo.removerConexao(1);
+    expect(await guardado()).toEqual([]);
+  });
+
+  it('autorizar de novo não dobra o valor: cada antiga acaba quando a nova já traz o dinheiro', async () => {
+    const cota = { date: emUTC('2026-11-30') };
+    investimentos = [cdb('a', 100, 100), fundo({ balance: 50, ...cota })];
+    await buscar();
+    await repo.trocarConexao(1, 'item-novo');
+    investimentos = [cdb('a2', 100, 100), fundo({ id: 'f2', balance: 50, ...cota })];
+    await buscar();
+    expect(await guardado()).toEqual([
+      ['2026-11-30', 'f', 0], ['2026-11-30', 'f2', 5000], ['2026-12-23', 'a', 0], ['2026-12-23', 'a2', 10000]]);
+  });
+
+  it('o cofrinho que o banco deixa de mostrar também acaba, mas o que só parou de vir, não', async () => {
+    investimentos = [cdb('a', 100, 100), cdb('b', 100, 100)];
+    contas = [{ id: 'c1', type: 'BANK', bankData: { hasReservedBalance: true, reservedBalances: [reserva('r', 'Viagem', 80)] } }];
+    await buscar();
+    passarPara('2026-12-26');
+    investimentos = [cdb('a', 100, 100, { date: emUTC('2026-12-26') })];
+    contas = [{ id: 'c1', type: 'BANK', bankData: { hasReservedBalance: false } }];
+    await buscar();
+    expect((await guardado()).filter(([dia]) => dia === '2026-12-26')).toEqual([['2026-12-26', 'a', 10000], ['2026-12-26', 'c1/r', 0]]);
+    expect((await repo.posicoes()).map((p) => p.id).sort()).toEqual(['a', 'b']);
+  });
+
+  it('o zero de um engano do banco sai quando a aplicação volta igual', async () => {
+    const mensal = fundo({ balance: 50, date: emUTC('2026-11-30') });
+    investimentos = [mensal, cdb('a', 100, 100)];
+    await buscar();
+    passarPara('2026-12-26');
+    investimentos = [{ ...mensal, balance: 0, amount: 0, quantity: 0, status: 'TOTAL_WITHDRAWAL' }, cdb('a', 100, 100)];
+    await buscar();
+    expect((await guardado()).filter(([, id]) => id === 'f')).toEqual([['2026-11-30', 'f', 5000], ['2026-12-26', 'f', 0]]);
+    passarPara('2026-12-27');
+    investimentos = [mensal, cdb('a', 100, 100)];
+    await buscar();
+    expect((await guardado()).filter(([, id]) => id === 'f')).toEqual([['2026-11-30', 'f', 5000]]);
+  });
+
+  it('a vencida que o banco ainda mostra fica guardada com o que explica por que não conta', async () => {
+    investimentos = [cdb('v', 100, 90, { dueDate: emUTC('2026-12-20') }), cdb('r', 70, 70, { status: 'TOTAL_WITHDRAWAL' }), cdb('a', 100, 100)];
+    await buscar();
+    expect((await aba()).total).toBe(10000);
+    expect(await banco.getAllAsync("SELECT posicao_id AS id, situacao, vencimento FROM historico_das_posicoes WHERE posicao_id <> 'a'", [])).toEqual([
+      { id: 'r', situacao: 'TOTAL_WITHDRAWAL', vencimento: '2028-02-10' }, { id: 'v', situacao: 'ACTIVE', vencimento: '2026-12-20' }]);
+  });
+
+  it('a migração 10 já guarda o que estava à vista', async () => {
+    const antigo = bancoEmMemoria();
+    await migrar(antigo, 9);
+    await antigo.execAsync(`
+      INSERT INTO pluggy_conexoes (id, item_id, instituicao) VALUES (4, 'item-1', 'Banco Azul');
+      INSERT INTO posicoes_do_banco (id, conexao_id, nome, liquido_centavos, bruto_centavos, dia, contar) VALUES
+        ('a', 4, 'CDB', 10000, 10100, '2026-12-23', NULL), ('b', 4, 'Fundo', NULL, 5000, '2026-11-30', 0),
+        ('fim', 4, 'CDB', 0, NULL, '2026-12-23', NULL), ('usd', 4, 'Dólar', NULL, NULL, '2026-12-23', NULL);`);
+    await migrar(antigo);
+    expect(await antigo.getAllAsync('SELECT posicao_id AS id, dia, liquido_centavos AS liquido, contar FROM historico_das_posicoes', [])).toEqual([
+      { id: 'a', dia: '2026-12-23', liquido: 10000, contar: null }, { id: 'b', dia: '2026-11-30', liquido: null, contar: 0 }]);
+  });
+});
+
 it('migração 9: o que já havia continua igual', async () => {
   const antigo = bancoEmMemoria();
   await migrar(antigo, 8);

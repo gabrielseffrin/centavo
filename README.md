@@ -119,6 +119,7 @@ O que vem do banco, pela Pluggy (`src/dominio/posicoes.ts`):
 - Uma lista vazia nunca apaga nada, porque também é o que vem quando falta autorização. Ficam os últimos valores, com um aviso.
 - O cofrinho do Mercado Pago não vem como investimento: chega como saldo reservado da conta. O app lê os dois.
 - O que já estava cadastrado à mão pode ser o mesmo dinheiro. Fica fora do total até a pessoa responder se é o mesmo ou outro.
+- O valor de cada dia fica guardado (`historico_das_posicoes`), porque a Pluggy só informa o de hoje. Tirar o banco apaga o histórico dele; autorizá-lo de novo, não.
 
 ## Pastas
 

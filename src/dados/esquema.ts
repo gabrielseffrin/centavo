@@ -269,6 +269,33 @@ const MIGRACOES = [
   -- A primeira abertura já traz os investimentos, sem esperar a hora da próxima busca.
   DELETE FROM preferencias WHERE chave = 'busca-do-banco';
   `,
+  `
+  -- O que cada aplicação do banco valia em cada dia. A Pluggy só diz o valor de hoje: o que não for guardado na leitura se
+  -- perde. Leva o que porQueFicaFora usa porque a posição some quando a pessoa autoriza o banco de novo, e o histórico fica:
+  -- a vencida e a resgatada que o banco ainda mostra têm valor aqui, mas não contam.
+  CREATE TABLE historico_das_posicoes (
+    posicao_id TEXT NOT NULL,
+    -- O dia a que o valor se refere, como em posicoes_do_banco.
+    dia TEXT NOT NULL,
+    conexao_id INTEGER NOT NULL REFERENCES pluggy_conexoes (id) ON DELETE CASCADE,
+    conta_id TEXT,
+    classe TEXT,
+    subtipo TEXT,
+    situacao TEXT,
+    vencimento TEXT,
+    nome TEXT NOT NULL,
+    -- Zero no líquido: acabou neste dia. Sem linhas novas e sem o zero: o banco parou de atualizar.
+    liquido_centavos INTEGER,
+    bruto_centavos INTEGER,
+    aplicado_centavos INTEGER,
+    -- A escolha da pessoa na hora da leitura.
+    contar INTEGER,
+    PRIMARY KEY (posicao_id, dia)
+  ) STRICT, WITHOUT ROWID;
+  INSERT INTO historico_das_posicoes
+    SELECT id, dia, conexao_id, conta_id, classe, subtipo, situacao, vencimento, nome, liquido_centavos, bruto_centavos, aplicado_centavos, contar
+    FROM posicoes_do_banco WHERE COALESCE(liquido_centavos, bruto_centavos) <> 0;
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

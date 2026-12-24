@@ -255,6 +255,10 @@ const sim = (valor: number | null) => (valor === null ? null : valor === 1);
 /** O que sumiu da lista do banco há mais tempo que isto não volta. */
 const DIAS_ATE_ESQUECER = 90;
 
+const NO_HISTORICO = [
+  'conexao_id', 'conta_id', 'classe', 'subtipo', 'situacao', 'vencimento', 'nome', 'liquido_centavos', 'bruto_centavos', 'aplicado_centavos', 'contar',
+];
+
 async function gravarPosicao(banco: Banco, conexaoId: number, p: PosicaoLida, dia: Dia): Promise<void> {
   const semValor = 'COALESCE(excluded.liquido_centavos, excluded.bruto_centavos) IS NULL';
   await banco.runAsync(
@@ -1155,14 +1159,35 @@ export class Repositorio {
       const some = ({ contaId, dia }: { contaId: string | null; dia: Dia }) => (contaId
         ? contas.has(contaId) || diasEntre(dia, dadosDe) > DIAS_ATE_ESQUECER
         : trocou || (investimentos.length > 0 && ultimoDia !== null && diasEntre(dia, ultimoDia) > DIAS_ATE_ESQUECER));
+      // Com o código novo vem o mesmo dinheiro: a antiga acaba no primeiro dia em que ele já aparece, para não contar em dobro.
+      const fimDaAntiga = (dia: Dia) => vindas.flatMap((p) => dias.get(p.id) ?? []).filter((d) => d >= dia).sort()[0] ?? dia;
+      const saem: string[] = [];
       for (const antiga of antes) {
         if (ficam.has(antiga.id)) continue;
-        if (encerradas.has(antiga.id)) {
-          await banco.runAsync('UPDATE posicoes_do_banco SET liquido_centavos = 0, bruto_centavos = NULL, dia = ? WHERE id = ?', [dadosDe, antiga.id]);
-        } else if (some(antiga)) {
-          await banco.runAsync('DELETE FROM posicoes_do_banco WHERE id = ?', [antiga.id]);
+        const encerrada = encerradas.has(antiga.id);
+        // Fora daqui, o que falta na lista só parou de se atualizar.
+        if (encerrada || (antiga.contaId ? contas.has(antiga.contaId) : trocou)) {
+          await banco.runAsync('UPDATE posicoes_do_banco SET liquido_centavos = 0, bruto_centavos = NULL, dia = ? WHERE id = ?',
+            [encerrada || antiga.contaId ? dadosDe : fimDaAntiga(antiga.dia), antiga.id]);
         }
+        if (!encerrada && some(antiga)) saem.push(antiga.id);
       }
+
+      // Voltou com um valor de antes do zero: o banco a deu como encerrada por engano.
+      for (const { id } of antes.filter((a) => a.liquido === 0 && ficam.has(a.id))) {
+        await banco.runAsync(
+          `DELETE FROM historico_das_posicoes WHERE posicao_id = ? AND liquido_centavos = 0
+             AND dia > (SELECT dia FROM posicoes_do_banco WHERE id = posicao_id AND liquido_centavos IS NOT 0)`, [id]);
+      }
+      // Quem acabou ganha um único zero.
+      await banco.runAsync(
+        `INSERT INTO historico_das_posicoes (posicao_id, dia, ${NO_HISTORICO.join(', ')})
+         SELECT id, dia, ${NO_HISTORICO.join(', ')} FROM posicoes_do_banco p
+         WHERE conexao_id = ? AND COALESCE(liquido_centavos, bruto_centavos) IS NOT NULL
+           AND (liquido_centavos IS NOT 0 OR (SELECT COALESCE(h.liquido_centavos, h.bruto_centavos) FROM historico_das_posicoes h
+             WHERE h.posicao_id = p.id ORDER BY h.dia DESC LIMIT 1) <> 0)
+         ON CONFLICT (posicao_id, dia) DO UPDATE SET ${NO_HISTORICO.map((c) => `${c} = excluded.${c}`).join(', ')}`, [conexaoId]);
+      for (const id of saem) await banco.runAsync('DELETE FROM posicoes_do_banco WHERE id = ?', [id]);
 
       // Um banco que passou a mostrar investimentos pode ter algum que a pessoa disse não estar em nenhum.
       const tem = (lista: { contaId: string | null }[]) => lista.some((p) => p.contaId === null);
