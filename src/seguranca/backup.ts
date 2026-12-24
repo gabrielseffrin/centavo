@@ -42,31 +42,41 @@ const contar = async (banco: Banco) =>
   (await banco.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM parcelas', []))?.n;
 
 /** Gera o arquivo e só o devolve depois de reabri-lo com a senha e conferir o conteúdo. */
-export function gerarBackup(repositorio: Repositorio, senha: string): Promise<File> {
-  return repositorio.exclusivo(async (banco) => {
-    exigirBackupDisponivel();
+export async function gerarBackup(repositorio: Repositorio, senha: string): Promise<File> {
+  try {
+    return await repositorio.exclusivo((banco) => copiar(banco, senha));
+  } catch (erro) {
+    // Uma cópia pela metade ainda pode ter as chaves da Pluggy.
     limparBackupsTemporarios();
-    const arquivo = new File(Paths.cache, `centavo-${hoje()}${EXTENSAO}`);
-    await banco.execAsync(`ATTACH DATABASE ${textoSQL(caminhoDe(arquivo))} AS copia KEY ${segredo(senha)};`);
-    try {
-      await banco.execAsync(`PRAGMA copia.kdf_iter = ${ITERACOES};`);
-      await banco.execAsync(`SELECT sqlcipher_export('copia');`);
-      await banco.execAsync(`PRAGMA copia.user_version = ${await versaoDoBanco(banco)};`);
-    } finally {
-      await banco.execAsync('DETACH DATABASE copia;');
-    }
+    throw erro;
+  }
+}
 
-    const copia = await abrirCopia(arquivo, senha);
-    try {
-      if ((await contar(copia)) !== (await contar(banco))) {
-        throw new Error('O backup saiu incompleto e foi descartado. Tente de novo.');
-      }
-    } finally {
-      await copia.closeAsync();
-      apagarBanco(CONFERENCIA);
+async function copiar(banco: Banco, senha: string): Promise<File> {
+  exigirBackupDisponivel();
+  limparBackupsTemporarios();
+  const arquivo = new File(Paths.cache, `centavo-${hoje()}${EXTENSAO}`);
+  await banco.execAsync(`ATTACH DATABASE ${textoSQL(caminhoDe(arquivo))} AS copia KEY ${segredo(senha)};`);
+  try {
+    await banco.execAsync(`PRAGMA copia.kdf_iter = ${ITERACOES};`);
+    await banco.execAsync(`SELECT sqlcipher_export('copia');`);
+    // As chaves da Pluggy não saem do aparelho. `secure_delete` apaga também o espaço que elas ocupavam.
+    await banco.execAsync('PRAGMA copia.secure_delete = ON; DELETE FROM copia.pluggy_chaves;');
+    await banco.execAsync(`PRAGMA copia.user_version = ${await versaoDoBanco(banco)};`);
+  } finally {
+    await banco.execAsync('DETACH DATABASE copia;');
+  }
+
+  const copia = await abrirCopia(arquivo, senha);
+  try {
+    if ((await contar(copia)) !== (await contar(banco))) {
+      throw new Error('O backup saiu incompleto e foi descartado. Tente de novo.');
     }
-    return arquivo;
-  });
+  } finally {
+    await copia.closeAsync();
+    apagarBanco(CONFERENCIA);
+  }
+  return arquivo;
 }
 
 /** O arquivo compartilhado fica no cache até outro app terminar de lê-lo. */

@@ -4,6 +4,7 @@ import { datasDaFatura, faturaDaCompra, type Ciclo } from '@/dominio/fatura';
 import type { DadosDoRegistro, Registro, TipoDeInvestimento } from '@/dominio/investimento';
 import { semAcento } from '@/dominio/nota/palavras';
 import { diaDoPagamento, mesDoDesconto, type FimDeSemana, type Periodo, type Recebido, type RegraDePagamento } from '@/dominio/periodo';
+import type { Chaves } from '@/pluggy/api';
 import type { Banco } from './banco';
 
 export type TipoDeMeio = 'credito' | 'conta' | 'dinheiro' | 'vale' | 'convenio';
@@ -72,6 +73,9 @@ export type DadosDaEntradaFixa = {
 export type EntradaFixa = DadosDaEntradaFixa & {
   id: number; meioNome: string; meioTipo: TipoDeMeio; meioCriadoEm: Dia; criadoEm: Dia;
 };
+/** Um banco autorizado no site da Pluggy. `itemId` é o código que ela dá a cada um. */
+export type Conexao = { id: number; itemId: string; instituicao: string };
+
 export type EntradaRecebida = Recebido & { entradaId: number; lancamentoId: number; valor: Centavos };
 
 export type TotalDaCategoria = { id: number | null; nome: string; icone: string; total: Centavos };
@@ -769,6 +773,42 @@ export class Repositorio {
     if (inicial && dia < inicial.data) {
       throw new Error(`O valor inicial é de ${diaCompleto(inicial.data)}. O que veio antes já está dentro dele.`);
     }
+  }
+
+  // Pluggy
+
+  async chavesDaPluggy(): Promise<(Chaves & { guardadasEm: Dia }) | null> {
+    return this.banco.getFirstAsync(
+      'SELECT client_id AS clientId, client_secret AS clientSecret, guardadas_em AS guardadasEm FROM pluggy_chaves', []);
+  }
+
+  guardarChavesDaPluggy({ clientId, clientSecret }: Chaves): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync('INSERT OR REPLACE INTO pluggy_chaves (id, client_id, client_secret, guardadas_em) VALUES (1, ?, ?, ?)',
+        [clientId, clientSecret, hoje()]);
+    });
+  }
+
+  conexoes(): Promise<Conexao[]> {
+    return this.banco.getAllAsync('SELECT id, item_id AS itemId, instituicao FROM pluggy_conexoes ORDER BY id', []);
+  }
+
+  criarConexao(itemId: string, instituicao: string): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync('INSERT INTO pluggy_conexoes (item_id, instituicao) VALUES (?, ?) ON CONFLICT (item_id) DO NOTHING', [itemId, instituicao]);
+    });
+  }
+
+  removerConexao(id: number): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync('DELETE FROM pluggy_conexoes WHERE id = ?', [id]);
+    });
+  }
+
+  desligarPluggy(): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.execAsync('DELETE FROM pluggy_chaves; DELETE FROM pluggy_conexoes;');
+    });
   }
 
   // Preferências

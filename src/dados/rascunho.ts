@@ -36,6 +36,9 @@ export const rascunho = criarRascunho<RascunhoDeLancamento>(
 export const rascunhoDeInvestimento = criarRascunho<CadastroDeInvestimento>(
   (d) => d.nome !== '' || d.instituicao !== '' || d.vencimento !== null || d.temHoje > 0);
 
+/** Copiar cada código do site tranca o app. A Client Secret fica de fora: ela só existe no cofre ou no campo. */
+export const rascunhoDaPluggy = criarRascunho<{ clientId?: string; itemId?: string; nome?: string }>((d) => Object.values(d).some(Boolean));
+
 /** Tocar em uma opção e desistir não deixa nada a retomar. */
 export function paraRetomar() {
   const atual = rascunho.ler();
@@ -51,4 +54,5 @@ export function prepararNovo() {
 export function descartarRascunhos() {
   rascunho.descartar();
   rascunhoDeInvestimento.descartar();
+  rascunhoDaPluggy.descartar();
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { arquivoDoBanco, caminhoDe } from '@/seguranca/arquivos';
 import * as cofre from '@/seguranca/cofre';
 import { BackupIlegivel, gerarBackup, limparBackupsTemporarios, restaurarBackup } from '@/seguranca/backup';
@@ -12,6 +12,20 @@ import { esvaziar } from './falsos/expo-secure-store';
 import { temSQLCipher } from './falsos/expo-sqlite';
 
 describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
+  it('se falhar no meio, não deixa para trás uma cópia com as chaves da Pluggy', async () => {
+    const repo = new Repositorio(await cofre.criarCofre('senha do aparelho'));
+    const exclusivo = repo.exclusivo.bind(repo);
+    vi.spyOn(repo, 'exclusivo').mockImplementation((tarefa) => exclusivo((banco) => tarefa({
+      ...banco,
+      execAsync: (sql) => (sql.includes('DELETE FROM copia') ? Promise.reject(new Error('disco cheio')) : banco.execAsync(sql)),
+    })));
+    await expect(gerarBackup(repo, 'senha do backup')).rejects.toThrow('disco cheio');
+    expect(Paths.cache.list().filter((item) => item.name.endsWith('.centavo'))).toEqual([]);
+    await repo.fechar();
+    await cofre.apagarTudo();
+    esvaziar();
+  });
+
   it('sai cifrado e volta inteiro em outro aparelho, com outra senha', async () => {
     const repo = new Repositorio(await cofre.criarCofre('senha do aparelho'));
     const cartao = await repo.criarMeio('CARTAO-VISIVEL', 'credito', { diaFechamento: 28, diaVencimento: 5 });
@@ -20,7 +34,10 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
       categoriaId: 4, parcelas: 10, ajusteFatura: 0,
     });
     await repo.criarInvestimento({ nome: 'CDB', instituicao: 'Itaú', tipo: 'cdb', vencimento: '2030-01-10' }, { valor: 1200000, aplicado: 1000000 });
+    await repo.guardarChavesDaPluggy({ clientId: 'CLIENTE-VISIVEL', clientSecret: 'SEGREDO-VISIVEL' });
+    await repo.criarConexao('0f0f', 'Banco Inventado');
     const arquivo = await gerarBackup(repo, "x'00' senha do backup");
+    expect(await repo.chavesDaPluggy()).toMatchObject({ clientSecret: 'SEGREDO-VISIVEL' });
     expect(fs.readFileSync(fileURLToPath(arquivo.uri)).includes('CARTAO-VISIVEL')).toBe(false);
     expect((await repo.meios()).length).toBe(1);
     await repo.fechar();
@@ -37,6 +54,8 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     expect(await volta.totalDaFatura(cartao, '2027-01')).toBe(30001);
     expect((await volta.saidasDesde('2027-01-01')).length).toBe(10);
     expect(acompanhar((await volta.investimentos())[0]!.registros).rendimento).toBe(200000);
+    // As chaves da Pluggy não saem do aparelho; o banco adicionado continua anotado.
+    expect([await volta.chavesDaPluggy(), (await volta.conexoes()).length]).toEqual([null, 1]);
     await volta.criarMeio('Depois', 'dinheiro', null);
     await volta.fechar();
     const reaberto = new Repositorio(await cofre.abrirComSenha('senha nova'));

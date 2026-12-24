@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': em('./src'),
+      'expo/fetch': em('./testes/falsos/expo-fetch.ts'),
       expo: em('./testes/falsos/expo.ts'),
       'expo-crypto': em('./testes/falsos/expo-crypto.ts'),
       'expo-file-system': em('./testes/falsos/expo-file-system.ts'),

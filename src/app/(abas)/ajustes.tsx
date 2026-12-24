@@ -5,9 +5,10 @@ import { descartarRascunhos } from '@/dados/rascunho';
 import { ehConvenio } from '@/dados/repositorio';
 import { diaCurto } from '@/dominio/datas';
 import { aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva, conferirSenha, desativarBiometria } from '@/seguranca/cofre';
+import { testarBloqueio } from '@/pluggy/bloqueio';
 import { useConsulta, useSessao } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
-import { confirmar, mensagemDe } from '@/ui/avisos';
+import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, CampoDeSenha, Cartela, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { descreverConvenio } from '@/ui/descreverConvenio';
 import { espaco } from '@/ui/tema';
@@ -18,9 +19,17 @@ export default function Ajustes() {
   const { trancar, reavaliar } = useSessao();
   const [biometria, setBiometria] = useState(false);
   const [pedido, setPedido] = useState<Pedido | null>(null);
+  const [testando, setTestando] = useState(false);
   const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
   const convenio = useConsulta(async (r) => (await r.meios()).find(ehConvenio) ?? null);
+  const bancos = useConsulta(async (r) => ((await r.chavesDaPluggy()) ? (await r.conexoes()).map((c) => c.instituicao) : null));
   useEffect(() => { void biometriaAtiva().then(setBiometria); }, []);
+
+  async function testarInternet() {
+    setTestando(true);
+    avisar('Bloqueio de internet', await testarBloqueio());
+    setTestando(false);
+  }
 
   async function mudarBiometria(ligar: boolean) {
     if (ligar) return setPedido('biometria');
@@ -58,12 +67,18 @@ export default function Ajustes() {
           <Linha icone="key-outline" titulo="Trocar senha" aoTocar={() => router.push('/senha')} direita={<Icone nome="chevron-forward" />} />
           <Linha icone="lock-closed-outline" titulo="Trancar agora"
             detalhe="O Centavo também tranca ao sair da tela e após 3 minutos parado." aoTocar={trancar} />
+          {VERSAO_DE_TESTE ? (
+            <Linha icone="shield-checkmark-outline" titulo="Testar o bloqueio de internet" aoTocar={testando ? undefined : testarInternet}
+              detalhe={testando ? 'Testando…' : 'Tenta falar com outro endereço, que precisa ser barrado.'} />
+          ) : null}
         </Cartela>
       </Secao>
       <Secao titulo="Compras">
         <Cartela>
           <Linha icone="briefcase-outline" titulo="Convênio" aoTocar={() => router.push('/convenio')} direita={<Icone nome="chevron-forward" />}
             detalhe={convenio ? descreverConvenio(convenio) : 'Desligado. Ligue se você compra com desconto em folha.'} />
+          <Linha icone="business-outline" titulo="Conexão com o banco" aoTocar={() => router.push('/pluggy')} direita={<Icone nome="chevron-forward" />}
+            detalhe={!bancos ? 'Desligada. É opcional e usa a Pluggy.' : bancos.join(', ') || 'Falta adicionar um banco'} />
         </Cartela>
       </Secao>
       <Secao titulo="Dados">

@@ -135,6 +135,22 @@ const MIGRACOES = [
   ALTER TABLE lancamentos ADD COLUMN loja TEXT;
   ALTER TABLE lancamentos ADD COLUMN final_do_cartao TEXT;
   `,
+  `
+  -- As chaves da conta na Pluggy, que o backup deixa para trás (src/seguranca/backup.ts).
+  CREATE TABLE pluggy_chaves (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    client_id TEXT NOT NULL,
+    client_secret TEXT NOT NULL,
+    guardadas_em TEXT NOT NULL
+  ) STRICT;
+
+  -- Cada banco autorizado no site da Pluggy.
+  CREATE TABLE pluggy_conexoes (
+    id INTEGER PRIMARY KEY,
+    item_id TEXT NOT NULL UNIQUE,
+    instituicao TEXT NOT NULL
+  ) STRICT;
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

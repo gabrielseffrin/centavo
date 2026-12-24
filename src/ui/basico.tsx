@@ -110,7 +110,7 @@ export function Secao({ titulo, acao, children }: { titulo?: string; acao?: Reac
     <View style={{ gap: espaco.p }}>
       {titulo ? (
         <View style={estilos.linhaEntre}>
-          <Texto tipo="forte" cor="suave">{titulo}</Texto>
+          <Texto tipo="forte" cor="suave" style={{ flexShrink: 1 }}>{titulo}</Texto>
           {acao}
         </View>
       ) : null}
