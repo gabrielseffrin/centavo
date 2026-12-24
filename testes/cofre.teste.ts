@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { arquivoDoBanco, caminhoDe } from '@/seguranca/arquivos';
 import * as cofre from '@/seguranca/cofre';
 import { Repositorio } from '@/dados/repositorio';
-import { digitalNovaCadastrada, esvaziar } from './falsos/expo-secure-store';
+import { digitalNovaCadastrada, esvaziar, recusarBiometria } from './falsos/expo-secure-store';
 import { pastaPadraoDoSQLite } from './falsos/expo-file-system';
 import { temSQLCipher } from './falsos/expo-sqlite';
 
@@ -67,6 +67,25 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
     await expect(cofre.abrirComBiometria()).rejects.toBeInstanceOf(cofre.BiometriaInvalidada);
     expect(await cofre.biometriaAtiva()).toBe(false);
     await (await cofre.abrirComSenha(SENHA)).closeAsync();
+  });
+
+  it('separa quem cancelou a biometria de quando ela falha', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    await cofre.ativarBiometria(SENHA);
+    const casos: [motivo: string, cancelada: boolean, mensagem: RegExp][] = [
+      ['User canceled the authentication. Cancelar', true, /não respondeu/],
+      ['Unknown error (code: 5). Operação cancelada', true, /não respondeu/],
+      ['Lockout. Muitas tentativas', false, /excesso de tentativas/],
+      ['Authentication is already in progress', false, /feche o app por completo/],
+    ];
+    for (const [motivo, cancelada, mensagem] of casos) {
+      recusarBiometria(motivo);
+      const erro = await cofre.abrirComBiometria().catch((e: unknown) => e);
+      expect(erro).toBeInstanceOf(cofre.BiometriaNaoLida);
+      expect(erro).toMatchObject({ cancelada, message: expect.stringMatching(mensagem) });
+    }
+    expect(await cofre.biometriaAtiva()).toBe(true);
+    await (await cofre.abrirComBiometria()).closeAsync();
   });
 
   it('percebe quando as chaves do aparelho se perderam', async () => {

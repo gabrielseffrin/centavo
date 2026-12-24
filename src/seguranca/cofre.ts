@@ -42,6 +42,18 @@ export class BiometriaInvalidada extends Error {
     super('As digitais ou o rosto deste aparelho mudaram. Entre com a senha para reativar a biometria.');
   }
 }
+/** O Android não entregou a leitura. */
+export class BiometriaNaoLida extends Error {
+  /** A pessoa, ou o próprio Android ao apagar a tela, fechou o pedido. */
+  readonly cancelada: boolean;
+  constructor(motivo: string) {
+    super(/lockout/i.test(motivo)
+      ? 'O Android bloqueou a biometria por excesso de tentativas. Entre com a senha.'
+      : 'A biometria não respondeu. Entre com a senha, ou feche o app por completo e abra de novo.');
+    // 5 é o ERROR_CANCELED do Android, que o expo-secure-store não traduz.
+    this.cancelada = /user canceled|\(code: 5\)/i.test(motivo);
+  }
+}
 
 export async function chaveAleatoria(): Promise<string> {
   const bytes = await getRandomBytesAsync(32);
@@ -173,8 +185,14 @@ export async function desativarBiometria(): Promise<void> {
   await SecureStore.deleteItemAsync(BIOMETRIA, OPCOES_BIOMETRIA);
 }
 
+/**
+ * Só com o app em primeiro plano. Fora dele o Android ignora o pedido sem avisar, a leitura nunca termina, e o
+ * expo-secure-store recusa todas as seguintes até o app ser fechado.
+ */
 export async function abrirComBiometria(): Promise<Banco> {
-  const chave = await SecureStore.getItemAsync(BIOMETRIA, OPCOES_BIOMETRIA);
+  const chave = await SecureStore.getItemAsync(BIOMETRIA, OPCOES_BIOMETRIA).catch((erro: unknown) => {
+    throw new BiometriaNaoLida(String(erro));
+  });
   if (!chave) {
     await desativarBiometria();
     throw new BiometriaInvalidada();

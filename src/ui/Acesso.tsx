@@ -1,12 +1,12 @@
 import { getDocumentAsync } from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
 import { problemaDaSenha } from '@/dominio/senha';
 import { restaurarBackup } from '@/seguranca/backup';
 import {
   abrirComBiometria, abrirComSenha, aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva,
-  BiometriaInvalidada, criarCofre, esperaParaTentar,
+  BiometriaInvalidada, BiometriaNaoLida, criarCofre, esperaParaTentar,
 } from '@/seguranca/cofre';
 import { useSessao } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from './avisos';
@@ -96,25 +96,31 @@ function Entrar() {
   const jaPediu = useRef(false);
 
   const usarBiometria = useCallback(async () => {
+    setErro(null);
     try {
       abrir(await abrirComBiometria());
     } catch (e) {
       // Cancelar a leitura não é erro: o campo de senha continua ali.
-      if (e instanceof BiometriaInvalidada) {
-        setComBiometria(false);
-        setErro(e.message);
-      }
+      if (e instanceof BiometriaNaoLida && e.cancelada) return;
+      if (e instanceof BiometriaInvalidada) setComBiometria(false);
+      setErro(mensagemDe(e));
     }
   }, [abrir]);
 
+  useEffect(() => { void esperaParaTentar().then(setEspera); }, []);
+
+  // Bloquear o telefone tranca o app e abre esta tela ainda em segundo plano: a biometria espera a pessoa voltar.
   useEffect(() => {
-    if (jaPediu.current) return;
-    jaPediu.current = true;
-    void esperaParaTentar().then(setEspera);
-    void biometriaAtiva().then((ativa) => {
+    async function pedir() {
+      const ativa = await biometriaAtiva();
       setComBiometria(ativa);
-      if (ativa) void usarBiometria();
-    });
+      if (!ativa || jaPediu.current || AppState.currentState !== 'active') return;
+      jaPediu.current = true;
+      void usarBiometria();
+    }
+    void pedir();
+    const escuta = AppState.addEventListener('change', () => void pedir());
+    return () => escuta.remove();
   }, [usarBiometria]);
 
   useEffect(() => {
