@@ -1,5 +1,6 @@
-import type { CompraDoBanco, DadosDoLancamento, Repositorio } from '@/dados/repositorio';
+import type { CompraDoBanco, DadosDoLancamento, Pessoa, Repositorio } from '@/dados/repositorio';
 import { chaveDoNome, mesmaNoBanco, nomeDaLoja, parecidos, vizinhas, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
+import { donosDasDevolucoes } from '@/dominio/devolucoes';
 import { formatarReais } from '@/dominio/dinheiro';
 import { somarDias } from '@/dominio/periodo';
 import { categoriaDoRamo } from '@/dominio/ramo';
@@ -7,6 +8,11 @@ import type { AConferir } from '@/nota/preencher';
 
 export type CompraParaLancar = CompraDoBanco & {
   dados: DadosDoLancamento;
+  /** De quem é, pelo lançamento ou pelo que o app sugere: null é o dono do app. */
+  donoId: number | null;
+  donoNome: string | null;
+  /** De quem ela seria se fosse lançada agora, sem ninguém escolher. */
+  sugerido: Pessoa | null;
   /** Null se o banco não deixou dúvida e nada do que já foi lançado se parece com ela. */
   duvida: string | null;
   parecidos: Lancado[];
@@ -21,7 +27,13 @@ const DUVIDAS: Record<FaltaConferir, string> = {
   'talvez-guardado': 'Pode ser dinheiro que você guardou. Se for, deixe de fora.',
 };
 
-function duvidaDaMesma({ outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio = 'outro cartão'): string {
+function duvidaDaMesma(compra: CompraDoBanco, { outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio = 'outro cartão'): string {
+  const outroFinal = compra.final && outra.final && compra.final !== outra.final && outra.meioId === compra.meioId;
+  const cartoes = outroFinal ? ` Uma é do cartão final ${compra.final} e a outra, do ${outra.final}.` : '';
+  return `${semCartoes({ outra, versao }, meio)}${cartoes}`;
+}
+
+function semCartoes({ outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio: string): string {
   if (versao && outra.lancamentoId) return 'Pode ser uma que você já lançou, com o valor final.';
   const quem = outra.situacao === 'fora' ? 'você deixou de fora' : outra.situacao === 'lancada' && !outra.lancamentoId ? 'você apagou' : 'o banco também mostrou';
   const como = !versao ? `em ${meio}` : outra.motivo === 'moeda' ? 'em outra moeda' : `por ${formatarReais(outra.valor)}`;
@@ -39,7 +51,9 @@ function umaVezPorNome<T>(calcular: (nome: string) => T): (nome: string) => T {
 
 /** As compras do banco, com o que o app sugere para cada uma. Nada aqui é gravado. */
 export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLancar[]> {
-  const [compras, nomes, categorias, meios] = await Promise.all([repo.comprasDoBanco(), repo.nomesDados(), repo.categorias(), repo.meios()]);
+  const [compras, nomes, categorias, meios, pessoas] = await Promise.all(
+    [repo.comprasDoBanco(), repo.nomesDados(), repo.categorias(), repo.meios(), repo.nomesDasPessoas()]);
+  const devolucoes = donosDasDevolucoes(compras);
   const [chave, loja] = [umaVezPorNome(chaveDoNome), umaVezPorNome(nomeDaLoja)];
   const conhecidas = new Map([...nomes].reverse().map((n) => [`${n.tipo} ${chave(n.doBanco)}`, n]));
   const pertoDe = vizinhas(compras);
@@ -54,18 +68,22 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
       descricao: conhecida?.descricao ?? loja(compra.descricao),
       categoriaId: conhecida?.categoriaId ?? categorias.find((c) => c.tipo === compra.tipo && c.nome === sugerida)?.id ?? null,
     };
+    const daCompra = devolucoes.get(compra.id);
+    const seria = (daCompra === undefined ? compra.donoDoFinal : daCompra) ?? null;
+    const donoId = compra.lancamentoId ? compra.donoDoLancado : seria;
+    const dono = { donoId, donoNome: pessoas.get(donoId ?? 0) ?? null, sugerido: seria === null ? null : { id: seria, nome: pessoas.get(seria)! } };
     if (compra.situacao !== 'nova') {
       const mudou = compra.motivo === 'valor' && compra.valorLancado !== null;
-      return { ...compra, dados, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, parecidos: [] };
+      return { ...compra, dados, ...dono, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, parecidos: [] };
     }
     const mesma = mesmaNoBanco(compra, pertoDe(compra));
     const daVersao = mesma?.versao && mesma.outra.lancamentoId ? await repo.lancamento(mesma.outra.lancamentoId) : null;
     const iguais = parecidos(compra, livres);
     if (daVersao && !iguais.some((l) => l.id === daVersao.id)) iguais.unshift(daVersao);
-    const duvida = mesma ? duvidaDaMesma(mesma, meios.find((m) => m.id === mesma.outra.meioId)?.nome)
+    const duvida = mesma ? duvidaDaMesma(compra, mesma, meios.find((m) => m.id === mesma.outra.meioId)?.nome)
       : compra.motivo ? DUVIDAS[compra.motivo as FaltaConferir]
         : iguais.length > 0 ? 'Pode ser uma que você já lançou. Se for, toque em É esta.' : null;
-    return { ...compra, dados, duvida, parecidos: iguais };
+    return { ...compra, dados, ...dono, duvida, parecidos: iguais };
   }));
 }
 

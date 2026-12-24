@@ -38,7 +38,7 @@ const compra = (t: Partial<Transacao> = {}): Transacao => {
   const data = t.data ?? '2026-12-20';
   return {
     id: `t${++codigo}`, tipo: 'gasto', descricao: 'PADARIA DO LARGO', valor: 1250, data, compradaEm: data, parcela: 1, parcelas: 1,
-    pendente: true, ramo: null, motivo: null, ...t,
+    pendente: true, ramo: null, final: null, motivo: null, ...t,
   };
 };
 /** Como os bancos mandam: a primeira no dia da compra e as outras já com a data de cada fatura. */
@@ -822,6 +822,9 @@ describe('ler cada transação da Pluggy', () => {
   it('sem os campos de parcela, lê do nome e pede para conferir; número impossível também', async () => {
     expect(await ler({ description: 'LOJA*MOVEIS02/06' })).toMatchObject({ parcela: 2, parcelas: 6, motivo: 'parcelas' });
     expect(await ler({ description: 'LOJA 02/06', creditCardMetadata: { paymentType: 'SINGLE' } })).toMatchObject({ parcelas: 1, motivo: null });
+    for (const [cardNumber, final] of [['1234', '1234'], ['**** **** **** 5678', '5678'], ['1234-XXXX-9012', '9012'], ['', null], ['**12', null], [null, null]]) {
+      expect(await ler({ creditCardMetadata: { cardNumber } })).toMatchObject({ final });
+    }
     expect(await ler({ creditCardMetadata: { installmentNumber: 6, totalInstallments: 1 } })).toMatchObject({ parcelas: 1, motivo: 'parcelas' });
     expect(await ler({ creditCardMetadata: { installmentNumber: 1, totalInstallments: 1 } })).toMatchObject({ parcelas: 1, motivo: null });
     // "10/12" era o dia do show: vale o que o banco disse, mas fica para conferir.

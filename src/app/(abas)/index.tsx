@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { entradasAConfirmar, faturasDeAgora, regraDoCiclo, resumo as carregarResumo, type EntradaDoPeriodo } from '@/dados/panorama';
+import { entradasAConfirmar, faturasDeAgora, finaisSemDono, partes, regraDoCiclo, resumo as carregarResumo, type EntradaDoPeriodo } from '@/dados/panorama';
 import { paraRetomar, prepararNovo, rascunho } from '@/dados/rascunho';
 import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
@@ -11,6 +11,7 @@ import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { confirmar } from '@/ui/avisos';
 import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
+import { AReceber, AvisoDeFinais } from '@/ui/Dono';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
 import { espaco } from '@/ui/tema';
 
@@ -28,13 +29,14 @@ export default function Resumo() {
 
   const investimentos = useConsulta((r) => r.investimentos());
   const doBanco = useConsulta(async (r) => ({ novas: await r.quantasParaConferir(), problema: (await ultimaBusca(r)).problemas[0] }));
+  const divisao = useConsulta(async (r) => ({ semDono: await finaisSemDono(r), partes: await partes(r, agora) }), [agora]);
   const repo = useRepositorio();
   // Sem internet, ou se o app trancar no meio, a próxima abertura busca.
   useEffect(() => { buscarCompras(repo).catch(() => {}); }, [repo]);
 
-  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup || !doBanco) return null;
+  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup || !doBanco || !divisao) return null;
 
-  const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, porCategoria, proximos } = resumo;
+  const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, dosOutros, porCategoria, proximos } = resumo;
   const emAndamento = pendente && ([pendente.dados.descricao, pendente.dados.valor > 0 ? formatarReais(pendente.dados.valor) : '']
     .filter(Boolean).join(', ') || 'Lido de uma foto');
   const novo = () => { prepararNovo(); router.push('/lancamento'); };
@@ -50,6 +52,7 @@ export default function Resumo() {
   const foraDaConta = [
     noVale > 0 ? `${formatarReais(noVale)} do vale` : '', noConvenio > 0 ? `${formatarReais(noConvenio)} do convênio` : '',
   ].filter(Boolean).join(' e ');
+  const partesDeOutros = dosOutros.map(({ nome, total }) => `${formatarReais(total)} de ${nome}`).join(' e ');
   const lembrarDoBackup = temDados
     && (!ultimoBackup.dia || diasEntre(ultimoBackup.dia, agora) > DIAS_ATE_LEMBRAR_DO_BACKUP);
 
@@ -82,6 +85,9 @@ export default function Resumo() {
           ) : null}
         </Cartela>
       ) : null}
+
+      <AvisoDeFinais semDono={divisao.semDono} />
+      <AReceber partes={divisao.partes} />
 
       {aConfirmar.map((e) => <ConfirmarEntrada key={`${e.entrada.id}/${e.mes}`} prevista={e} />)}
 
@@ -118,7 +124,7 @@ export default function Resumo() {
             </View>
             <Cartela>
               <Conta rotulo={resumo.temPrevisao ? 'Entra (previsto)' : 'Entra'} valor={entra} />
-              <Conta rotulo="Sai em faturas e débito" valor={sai} />
+              <Conta rotulo={partesDeOutros ? 'Sai do seu bolso' : 'Sai em faturas e débito'} valor={sai} />
               {guardado !== 0 ? <Conta rotulo={rotuloDoGuardado(guardado)} valor={Math.abs(guardado)} /> : null}
             </Cartela>
           </>
@@ -126,17 +132,18 @@ export default function Resumo() {
           <>
             <View style={{ alignItems: 'center' }}>
               <Dinheiro tipo="destaque" valor={sai} adjustsFontSizeToFit numberOfLines={1} />
-              <Texto tipo="nota" cor="suave">a pagar no mês, somando faturas e débito</Texto>
+              <Texto tipo="nota" cor="suave">{partesDeOutros ? 'do seu bolso no mês, em faturas e débito' : 'a pagar no mês, somando faturas e débito'}</Texto>
               {entra > 0 ? <Texto tipo="nota" cor="suave">{`entram ${formatarReais(entra)}`}</Texto> : null}
               {guardado !== 0 ? <Texto tipo="nota" cor="suave">{`${rotuloDoGuardado(guardado).toLowerCase()}: ${formatarReais(Math.abs(guardado))}`}</Texto> : null}
             </View>
             <Cartela>
               <Linha icone="calendar-outline" titulo="Quando cai o seu salário?" aoTocar={() => router.push('/entrada')}
-                detalhe="Com o dia e o valor, o Resumo mostra o que cada salário cobre e quanto sobra."
+                detalhe="Com o dia e o valor, o Resumo mostra quanto sobra de cada um."
                 direita={<Icone nome="chevron-forward" />} />
             </Cartela>
           </>
         )}
+        {partesDeOutros ? <Texto tipo="nota" cor="suave">{`Não inclui ${partesDeOutros}, que também estão nas faturas.`}</Texto> : null}
       </View>
 
       {porCategoria.length > 0 ? (

@@ -16,8 +16,9 @@ const EXEMPLOS = { credito: 'Itaú, Mercado Pago…', conta: 'Conta do banco', v
 export default function EditarMeio() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const carregado = useConsulta(async (r) => {
-    const [meio, entradas] = await Promise.all([id ? r.meio(Number(id)) : null, r.entradasFixas()]);
-    return { meio, recarga: entradas.find((e) => e.meioTipo === 'vale' && e.meioId === meio?.id) ?? null };
+    const [meio, entradas, pessoas, finais] = await Promise.all([
+      id ? r.meio(Number(id)) : null, r.entradasFixas(), r.pessoas(), id ? r.finaisDoCartao(Number(id)) : []]);
+    return { meio, usam: pessoas.filter((p) => finais.some((f) => f.donoId === p.id)).map((p) => p.nome), recarga: entradas.find((e) => e.meioTipo === 'vale' && e.meioId === meio?.id) ?? null };
   }, [id]);
   return (
     <>
@@ -27,7 +28,7 @@ export default function EditarMeio() {
   );
 }
 
-function Formulario({ meio, recarga }: { meio: Meio | null; recarga: EntradaFixa | null }) {
+function Formulario({ meio, usam, recarga }: { meio: Meio | null; usam: string[]; recarga: EntradaFixa | null }) {
   const repo = useRepositorio();
   const [tipo, setTipo] = useState<Exclude<TipoDeMeio, 'convenio'>>(meio && !ehConvenio(meio) ? meio.tipo : 'credito');
   const [nome, setNome] = useState(meio?.nome ?? '');
@@ -81,6 +82,13 @@ function Formulario({ meio, recarga }: { meio: Meio | null; recarga: EntradaFixa
             {meio ? 'Dias novos valem para as próximas compras. As já lançadas ficam na fatura em que estão.'
               : 'Os dois dias aparecem na fatura e no app do banco. Compras feitas no dia do fechamento entram na próxima fatura.'}
           </Texto>
+          {meio ? (
+            <Cartela>
+              <Linha icone="people-outline" titulo="Quem usa este cartão" direita={<Icone nome="chevron-forward" />}
+                detalhe={usam.length > 0 ? `Você e ${usam.join(', ')}` : 'Separe as compras de quem tem um adicional'}
+                aoTocar={() => router.push({ pathname: '/meio/pessoas', params: { id: meio.id } })} />
+            </Cartela>
+          ) : null}
         </View>
       ) : null}
       {tipo === 'vale' ? (

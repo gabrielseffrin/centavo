@@ -28,6 +28,8 @@ export type Transacao = {
   pendente: boolean;
   /** Código do ramo da loja (MCC). */
   ramo: string | null;
+  /** Os quatro últimos números do cartão usado. O adicional e cada virtual têm os seus. */
+  final: string | null;
   motivo: Motivo;
 };
 
@@ -42,6 +44,7 @@ export type CompraLida = {
   /** Nenhuma parcela foi cobrada ainda. */
   pendente: boolean;
   ramo: string | null;
+  final: string | null;
   motivo: Motivo;
 };
 export type CompraGravada = CompraLida & {
@@ -54,9 +57,13 @@ export type CompraGravada = CompraLida & {
   situacao: 'nova' | 'lancada' | 'fora';
   /** A outra compra do banco que estava na pergunta quando a pessoa decidiu esta. */
   respondidaCom: number | null;
+  /** De quem é o final: null é o dono do app, e ausente é sem resposta. */
+  donoDoFinal?: number | null;
 };
 /** Um lançamento que ainda não está ligado a nenhuma compra do banco. */
-export type Lancado = { id: number; meioId: number; tipo: 'gasto' | 'receita'; descricao: string; valor: Centavos; parcelas: number; data: Dia };
+export type Lancado = {
+  id: number; meioId: number; tipo: 'gasto' | 'receita'; descricao: string; valor: Centavos; parcelas: number; data: Dia; donoId?: number | null;
+};
 
 export const ficaDeFora = (motivo: Motivo) => motivo === 'fatura' || motivo === 'guardado' || motivo === 'transferencia';
 
@@ -79,15 +86,23 @@ const distancia = (a: Dia, b: Dia) => Math.abs(diasEntre(a, b));
 const FOLGA_DO_CALCULADO = 45;
 /** Quanto a cobrança de uma mesma parcela pode mudar de dia. A do mês seguinte já é outra. */
 const FOLGA_DA_COBRANCA = 40;
+/** Entre compras com menos dias de diferença que isto, o final decide melhor que o dia calculado. A do mês seguinte é outra. */
+const DO_MESMO_MES = 25;
 /** Câmbio, gorjeta e corrida ajustada mudam o valor depois. */
 const valorPerto = (a: Centavos, b: Centavos) => Math.abs(a - b) <= a * 0.15;
 
 const mesesAntes = (dia: Dia, meses: number): Dia => diaNoMes(somarMeses(competenciaDoDia(dia), -meses), Number(dia.slice(8)));
 const diaCalculado = (t: Transacao) => t.compradaEm ?? mesesAntes(t.data, t.parcela - 1);
 
+const outroFinal = (a: { final: string | null }, b: { final: string | null }) => a.final !== null && b.final !== null && a.final !== b.final;
+
 function ehDaCompra(t: Transacao, grupo: Transacao[]): boolean {
   const [outra] = grupo as [Transacao];
   if (t.tipo !== outra.tipo || t.parcelas !== outra.parcelas || Math.abs(t.valor - outra.valor) > t.parcelas - 1) return false;
+  // Só à vista: em uma parcelada, o banco pode ter trocado o cartão no meio, e as próximas parcelas vêm com o final novo.
+  if (t.parcelas === 1 && outroFinal(t, outra)) return false;
+  // A primeira parcela é do cartão em que se comprou: a mesma parcelada em dois cartões são duas compras.
+  if (t.parcela === 1 && grupo.some((p) => p.parcela === 1 && outroFinal(t, p))) return false;
   const nome = mesmoNome(t.descricao, outra.descricao);
   const sabemODia = t.compradaEm !== null && outra.compradaEm !== null;
   if (distancia(diaCalculado(t), diaCalculado(outra)) > (!sabemODia ? FOLGA_DO_CALCULADO : t.parcelas > 1 ? 1 : 0)) return false;
@@ -114,6 +129,7 @@ function juntar(grupo: Transacao[]): CompraLida {
     dia: comDia?.compradaEm ?? diaCalculado(primeira),
     pendente: grupo.every((t) => t.pendente),
     ramo: emOrdem.find((t) => t.ramo)?.ramo ?? null,
+    final: emOrdem.find((t) => t.final)?.final ?? null,
     motivo: motivos.find(Boolean) ?? (comDia ? null : 'dia'),
   };
 }
@@ -132,7 +148,11 @@ export function agrupar(transacoes: Transacao[]): CompraLida[] {
     const chave = `${t.tipo} ${t.parcelas} ${t.parcelas > 1 ? '' : t.valor}`;
     const candidatos = porChave.get(chave) ?? [];
     porChave.set(chave, candidatos);
-    const servem = candidatos.filter((g) => ehDaCompra(t, g)).sort((a, b) => longe(a) - longe(b));
+    const porPerto = candidatos.filter((g) => ehDaCompra(t, g)).sort((a, b) => longe(a) - longe(b));
+    // A mesma parcelada, uma de cada pessoa: o final diz de qual é esta parcela. Mas a mensalidade do mês seguinte também
+    // pode ter o mesmo final, quando o banco troca o cartão, e aí quem decide é o dia.
+    const doMesmoFinal = (g: Transacao[]) => t.final !== null && longe(g) - longe(porPerto[0]!) < DO_MESMO_MES && g.some((p) => p.final === t.final);
+    const servem = [...porPerto.filter(doMesmoFinal), ...porPerto.filter((g) => !doMesmoFinal(g))];
     const grupo = servem.find((g) => mesmoNome(g[0]!.descricao, t.descricao)) ?? servem[0];
     if (grupo) { grupo.push(t); continue; }
     const novo = [t];
@@ -145,7 +165,8 @@ export function agrupar(transacoes: Transacao[]): CompraLida[] {
 /**
  * Qual compra gravada é cada uma das que vieram: pelo código ou, se ele mudou, pelo que ela é. Uma para uma: duas
  * passagens de ônibus iguais no mesmo dia são duas. À vista, o dia tem de ser o mesmo, ou a de hoje sumiria dentro da de
- * ontem, e uma gravada antes de `desde` não estava na pergunta ao banco.
+ * ontem, e uma gravada antes de `desde` não estava na pergunta ao banco. O final só desempata: ele muda quando o banco
+ * troca o cartão, e o que a pessoa já decidiu não pode voltar por isso.
  */
 export function reconhecer<G extends CompraGravada>(vindas: CompraLida[], gravadas: G[], desde: Dia): Map<CompraLida, G> {
   const achadas = new Map<CompraLida, G>();
@@ -164,8 +185,9 @@ export function reconhecer<G extends CompraGravada>(vindas: CompraLida[], gravad
     v.tipo === g.tipo && v.parcelas === g.parcelas && mesmoValor(v.valor, g.valor, v.parcelas) && (g.parcelas > 1 || g.dia >= desde)
     && distancia(v.dia, g.dia) <= (v.motivo === 'dia' || g.motivo === 'dia' ? FOLGA_DO_CALCULADO : v.parcelas > 1 ? folga : 0)
     && (peloNome ? mesmoNome(v.descricao, g.descricao) : v.parcelas > 1);
-  procurar(parecida(0, true));
-  procurar(parecida(1, true));
+  for (const mesmoFinal of [true, false]) {
+    for (const folga of [0, 1]) procurar((v, g) => (!mesmoFinal || (v.final !== null && v.final === g.final)) && parecida(folga, true)(v, g));
+  }
   procurar(parecida(1, false));
   return achadas;
 }
@@ -188,10 +210,15 @@ export function ligarIguais(compras: CompraGravada[], lancados: Lancado[]): Map<
         if (compra.situacao !== 'nova' || ligadas.has(compra.id)) continue;
         const possiveis = [...livres].filter((l) => serve(compra, l));
         const rivais = possiveis[0] ? compras.filter((c) => !ligadas.has(c.id) && serve(c, possiveis[0]!)).length : 0;
-        // Dois cafés iguais no mesmo dia, dos dois lados: tanto faz qual é qual.
+        // Dois cafés iguais no mesmo dia, dos dois lados: tanto faz qual é qual, a não ser que cada um seja de uma pessoa.
         if (possiveis.length === 0 || possiveis.length !== rivais || (rivais > 1 && compra.motivo === 'dia')) continue;
-        ligadas.set(compra.id, possiveis[0]!.id);
-        livres.delete(possiveis[0]!);
+        const doDono = possiveis.find((l) => (l.donoId ?? null) === (compra.donoDoFinal ?? null));
+        // Um lançamento de cada pessoa, e nenhum é de quem usa este final, ou ninguém disse quem é: só a pessoa sabe qual é qual.
+        const variosDonos = possiveis.some((l) => (l.donoId ?? null) !== (possiveis[0]!.donoId ?? null));
+        if (variosDonos && (!doDono || compra.donoDoFinal === undefined) && compras.some((c) => outroFinal(c, compra) && serve(c, possiveis[0]!))) continue;
+        const escolhido = doDono ?? possiveis[0]!;
+        ligadas.set(compra.id, escolhido.id);
+        livres.delete(escolhido);
         mudou = true;
       }
     }
@@ -223,6 +250,8 @@ const mesmaLoja = (a: CompraGravada, b: CompraGravada) => a.tipo === b.tipo && m
  */
 function outraVersao(compra: CompraGravada, o: CompraGravada): boolean {
   if (o.meioId !== compra.meioId || o.pendente === compra.pendente || o.parcelas !== compra.parcelas) return false;
+  // Cada um no seu cartão: são duas compras.
+  if (compra.donoDoFinal !== undefined && o.donoDoFinal !== undefined && compra.donoDoFinal !== o.donoDoFinal) return false;
   // Se nenhuma das duas foi tratada, a dúvida fica na pendente, que é a que vai sumir.
   if (!compra.pendente && o.situacao === 'nova') return false;
   const [pendente, cobrada] = compra.pendente ? [compra, o] : [o, compra];

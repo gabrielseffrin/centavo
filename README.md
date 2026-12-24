@@ -68,6 +68,14 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 - Por padrão, o Android gravaria as respostas em um cache sem cifra. Todo pedido vai com `Cache-Control: no-store` para impedir isso.
 - No app de teste, Ajustes > Testar o bloqueio de internet confere as duas coisas no próprio aparelho.
 
+## Cartão usado por mais de uma pessoa
+
+- Em cada cartão, a pessoa diz quem mais usa e de quem é cada final que o banco mostrou. Os nomes só saem do aparelho dentro do backup, que é cifrado.
+- A fatura continua com o total. Gastos, categorias e o que já está comprometido contam só a parte de quem usa o app, e o que o outro manda não é receita.
+- O dono vem do final do cartão até alguém escolher à mão; a partir daí, nada muda a escolha sozinho. Se o banco não mandar o final, dá para marcar as compras na própria fatura.
+- O final separa duas compras à vista iguais no mesmo dia. Nas parceladas ele só desempata, porque o banco pode trocar o cartão no meio das parcelas.
+- Tirar alguém da lista não mexe no que já foi dessa pessoa.
+
 ## Vale e convênio
 
 - O vale tem saldo próprio, que vale a partir do dia do cadastro. Compra com vale não mexe na fatura nem na sobra do salário.

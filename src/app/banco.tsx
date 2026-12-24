@@ -7,10 +7,12 @@ import { diaCurto, diaDeDate, diaPorExtenso, hoje, type Dia } from '@/dominio/da
 import { formatarReais } from '@/dominio/dinheiro';
 import { somarDias } from '@/dominio/periodo';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
+import { finaisSemDono } from '@/dados/panorama';
 import { comprasParaLancar, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, TelaDeBlocos, Texto, type Bloco } from '@/ui/basico';
+import { AvisoDeFinais, PAUSA_MS } from '@/ui/Dono';
 import { espaco } from '@/ui/tema';
 
 const DE_FORA: Record<MotivoDeFora, string> = {
@@ -18,17 +20,15 @@ const DE_FORA: Record<MotivoDeFora, string> = {
 };
 /** Por quantos dias ainda interessa rever o que já foi tratado. */
 const DIAS_TRATADOS = 60;
-/** Depois de uma resposta a lista sobe, e o segundo toque de um toque duplo responderia pela compra seguinte. */
-const PAUSA_MS = 500;
 /** Quantas das já tratadas aparecem de cada vez. */
 const TRATADAS_POR_VEZ = 30;
 
 export default function ComprasDoBanco() {
   const repo = useRepositorio();
   const lido = useConsulta(async (r) => {
-    const [compras, meios, categorias, busca, contas] = await Promise.all(
-      [comprasParaLancar(r), r.meios(), r.categorias(), ultimaBusca(r), r.contasLigadas()]);
-    return { compras, categorias, busca, temConta: contas.length > 0, meios: new Map(meios.filter((m) => !ehConvenio(m)).map((m) => [m.id, m.nome])) };
+    const [compras, meios, categorias, busca, contas, semDono] = await Promise.all(
+      [comprasParaLancar(r), r.meios(), r.categorias(), ultimaBusca(r), r.contasLigadas(), finaisSemDono(r)]);
+    return { compras, categorias, busca, semDono, temConta: contas.length > 0, meios: new Map(meios.filter((m) => !ehConvenio(m)).map((m) => [m.id, m.nome])) };
   });
   const [pedido, setPedido] = useState({ vez: 0, deNovo: false });
   const [buscando, setBuscando] = useState(true);
@@ -45,7 +45,7 @@ export default function ComprasDoBanco() {
   }, [repo, pedido]);
   if (!lido) return null;
 
-  const { compras, meios, categorias, busca, temConta } = lido;
+  const { compras, meios, categorias, busca, temConta, semDono } = lido;
   const novas = compras.filter((c) => c.situacao === 'nova');
   // Uma já lançada também volta para cá quando o banco muda o valor.
   const [emDuvida, certas] = [compras.filter((c) => c.duvida), novas.filter((c) => !c.duvida)];
@@ -53,6 +53,8 @@ export default function ComprasDoBanco() {
   const jaLancadas = recentes.filter((c) => c.lancamentoId && !c.lancadaDaqui && !c.duvida);
   const deFora = recentes.filter((c) => !c.lancamentoId);
   const nomeDo = (meioId: number) => meios.get(meioId) ?? 'Cartão removido';
+  /** Onde a compra entra e, no cartão dividido, de quem ela é. */
+  const entraEm = ({ meioId, donoNome }: CompraParaLancar) => [nomeDo(meioId), donoNome].filter(Boolean).join(', ');
   const porDia = new Map<Dia, CompraParaLancar[]>();
   for (const c of certas) porDia.set(c.dia, [...(porDia.get(c.dia) ?? []), c]);
 
@@ -75,7 +77,7 @@ export default function ComprasDoBanco() {
       chave: `duvida ${compra.id}`, junto: i > 0,
       montar: () => (
         <Secao titulo={i === 0 ? 'Confira antes' : undefined}>
-          <EmDuvida compra={compra} meio={nomeDo(compra.meioId)} categorias={categorias} ocupado={ocupado !== null} nomeDo={nomeDo}
+          <EmDuvida compra={compra} meio={entraEm(compra)} categorias={categorias} ocupado={ocupado !== null} nomeDo={nomeDo}
             aoLigar={(lancamentoId) => void fazer('decidindo', () => repo.ligarCompra(compra.id, lancamentoId))}
             aoManter={() => void fazer('decidindo', () => repo.manterValor(compra.id))}
             aoDeixar={() => void fazer('decidindo', () => repo.deixarDeFora(compra.id))} />
@@ -86,7 +88,7 @@ export default function ComprasDoBanco() {
       chave: dia,
       montar: () => (
         <Secao titulo={diaPorExtenso(dia)}>
-          <Cartela>{doDia.map((c) => <LinhaDaCompra key={c.id} compra={c} detalhe={nomeDo(c.meioId)} categorias={categorias} />)}</Cartela>
+          <Cartela>{doDia.map((c) => <LinhaDaCompra key={c.id} compra={c} detalhe={entraEm(c)} categorias={categorias} />)}</Cartela>
         </Secao>
       ),
     })),
@@ -110,6 +112,7 @@ export default function ComprasDoBanco() {
               {!temConta ? 'Falta dizer em qual cartão ou conta do Centavo entra cada conta do banco. Isso fica em Ajustes, Conexão com o banco.'
                 : buscando ? 'Buscando no banco…' : `${busca.em ? `Busca de ${quando(busca.em)}. ` : ''}A Pluggy lê o banco uma vez por dia, e uma compra pode levar alguns dias para aparecer.`}
             </Texto>
+            {semDono.length > 0 ? <View style={{ gap: espaco.p }}><AvisoDeFinais semDono={semDono} /></View> : null}
             {blocos.length === 0 && !buscando && !erro && busca.problemas.length === 0 && temConta
               ? <Texto cor="suave" style={{ textAlign: 'center' }}>Nenhuma compra para conferir.</Texto> : null}
           </>
@@ -117,7 +120,7 @@ export default function ComprasDoBanco() {
         depois={
           <>
             <Tratadas titulo="Já estavam lançadas" icone="checkmark-done-outline" compras={jaLancadas}
-              detalhe={(c) => `${diaCurto(c.dia)}, ${nomeDo(c.meioId)}`} />
+              detalhe={(c) => `${diaCurto(c.dia)}, ${entraEm(c)}`} />
             <Tratadas titulo="Deixadas de fora" icone="remove-circle-outline" compras={deFora}
               detalhe={(c) => `${diaCurto(c.dia)}. ${ficaDeFora(c.motivo) && c.situacao === 'fora' ? DE_FORA[c.motivo as MotivoDeFora]
                 : c.situacao === 'lancada' ? 'Você apagou o lançamento' : 'Você deixou de fora'}`} />

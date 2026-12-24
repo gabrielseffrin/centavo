@@ -45,6 +45,13 @@ export function paraRetomar() {
   return atual && (atual.nota || atual.dados.valor > 0 || atual.dados.descricao) ? atual : null;
 }
 
+/** Quem saiu da lista não pode continuar escolhido no lançamento em andamento. */
+export function esquecerPessoa(id: number) {
+  const atual = rascunho.ler();
+  if (atual?.dados.pessoaId !== id) return;
+  rascunho.guardar({ ...atual, dados: { ...atual.dados, pessoaId: undefined }, digitado: { ...atual.digitado, pessoaId: undefined } });
+}
+
 /** Outra compra não pode herdar a loja da foto anterior, nem o dia de um lançamento em branco. O digitado continua. */
 export function prepararNovo() {
   const atual = paraRetomar();

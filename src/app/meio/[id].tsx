@@ -1,12 +1,13 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { fatura as carregarFatura, regraDoCiclo } from '@/dados/panorama';
+import { fatura as carregarFatura, partes, regraDoCiclo } from '@/dados/panorama';
 import { ehCartao } from '@/dados/repositorio';
 import { diaCurto, hoje, mesPorExtenso, somarMeses } from '@/dominio/datas';
 import { faturaDaCompra } from '@/dominio/fatura';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
-import { Botao, BotaoDeIcone, Cartela, Dinheiro, Linha, SeletorDeMes, Tela, Texto } from '@/ui/basico';
+import { Botao, BotaoDeIcone, Cartela, Dinheiro, Escolha, Linha, SeletorDeMes, Tela, Texto } from '@/ui/basico';
+import { FiltroDeDono, filtroQueServe, PartesDaFatura, passa, PAUSA_MS, type Filtro } from '@/ui/Dono';
 import { descricaoDaFatura } from '@/ui/LinhaDeFatura';
 import { espaco } from '@/ui/tema';
 
@@ -16,25 +17,47 @@ export default function TelaDoCartao() {
   const agora = hoje();
   const repo = useRepositorio();
   const [escolhida, setEscolhida] = useState(parametros.fatura ?? null);
+  const [filtro, setFiltro] = useState<Filtro>(null);
+  /** De quem são as compras tocadas, enquanto a pessoa separa a fatura. */
+  const [marcando, setMarcando] = useState<number | null>(null);
+  // Ao entrar e ao sair a lista muda de lugar, e o segundo toque de um toque duplo cairia em uma compra.
+  const [parado, setParado] = useState(false);
 
   const tela = useConsulta(async (r) => {
     const meio = await r.meio(id);
     if (!meio || !ehCartao(meio)) return null;
     const competencia = escolhida ?? faturaDaCompra(agora, meio.ciclo);
-    const [fatura, itens] = await Promise.all([
+    const [fatura, itens, pessoas, todas] = await Promise.all([
       carregarFatura(r, meio, competencia, agora, regraDoCiclo(await r.entradasFixas())),
-      r.itensDaFatura(id, competencia),
+      r.itensDaFatura(id, competencia), r.pessoas(), partes(r, agora),
     ]);
-    return { fatura, itens };
+    return { fatura, itens, pessoas, dosOutros: todas.filter((p) => p.cartao.id === id && p.competencia === competencia) };
   }, [id, escolhida, agora]);
   if (!tela) return null;
 
-  const { fatura, itens } = tela;
+  const { fatura, itens, pessoas, dosOutros } = tela;
   const { competencia, situacao } = fatura;
   const podePagar = situacao === 'fechada' || situacao === 'vencida';
+  const deQuem = pessoas.find((p) => p.id === marcando);
+  const aplicado = filtroQueServe(filtro, itens);
+  const visiveis = deQuem ? itens : itens.filter((i) => passa(aplicado, i));
+  const detalhe = (i: (typeof itens)[number]) =>
+    [diaCurto(i.data), i.parcelas > 1 && `parcela ${i.numero} de ${i.parcelas}`, i.donoNome].filter(Boolean).join(', ');
+
+  function marcar(pessoaId: number | null) {
+    setMarcando(pessoaId);
+    setParado(true);
+    setTimeout(() => setParado(false), PAUSA_MS);
+  }
+
+  function tocar({ lancamentoId, donoId }: (typeof itens)[number]) {
+    if (parado) return;
+    if (deQuem) void repo.definirDono(lancamentoId, donoId === deQuem.id ? null : deQuem.id);
+    else router.push({ pathname: '/lancamento', params: { id: lancamentoId } });
+  }
 
   return (
-    <Tela>
+    <Tela rodape={deQuem ? <Botao titulo="Pronto" aoTocar={() => marcar(null)} /> : undefined}>
       <Stack.Screen options={{
         title: fatura.cartao.nome,
         headerRight: () => (
@@ -50,16 +73,29 @@ export default function TelaDoCartao() {
         {fatura.salario ? <Texto tipo="nota" cor="suave">{`Sai do salário de ${diaCurto(fatura.salario)}`}</Texto> : null}
       </View>
       {podePagar ? <Botao titulo="Marcar como paga" aoTocar={() => void repo.marcarFatura(id, competencia, true)} /> : null}
-      {itens.length > 0 ? (
+      <PartesDaFatura meu={fatura.meu} partes={dosOutros} />
+      {deQuem ? (
+        <View style={{ gap: espaco.p }}>
+          {pessoas.length > 1 ? <Escolha opcoes={pessoas.map((p) => ({ valor: p.id, rotulo: p.nome }))} valor={deQuem.id} aoEscolher={setMarcando} /> : null}
+          <Texto tipo="nota" cor="suave">{`Toque no que é de ${deQuem.nome}. Tocar de novo devolve para você.`}</Texto>
+        </View>
+      ) : (
+        <>
+          <FiltroDeDono itens={itens} filtro={aplicado} aoFiltrar={setFiltro} />
+          {pessoas.length > 0 && itens.length > 0
+            ? <Botao titulo="Marcar de quem é cada compra" tipo="vazado" aoTocar={() => marcar(pessoas[0]!.id)} /> : null}
+        </>
+      )}
+      {visiveis.length > 0 ? (
         <Cartela style={{ marginTop: -espaco.p }}>
-          {itens.map((i) => (
-            <Linha key={`${i.lancamentoId}/${i.numero}`} icone={i.categoriaIcone ?? 'help-outline'} titulo={i.descricao}
-              detalhe={i.parcelas > 1 ? `${diaCurto(i.data)}, parcela ${i.numero} de ${i.parcelas}` : diaCurto(i.data)}
-              aoTocar={() => router.push({ pathname: '/lancamento', params: { id: i.lancamentoId } })}
+          {visiveis.map((i) => (
+            <Linha key={`${i.lancamentoId}/${i.numero}`} titulo={i.descricao} detalhe={detalhe(i)}
+              icone={deQuem ? (i.donoId === deQuem.id ? 'checkmark-circle' : 'ellipse-outline') : i.categoriaIcone ?? 'help-outline'}
+              aoTocar={() => tocar(i)}
               direita={<Dinheiro tipo="forte" valor={i.valor} cor={i.valor < 0 ? 'positivo' : 'tinta'} />} />
           ))}
         </Cartela>
-      ) : <Texto cor="suave" style={{ textAlign: 'center' }}>Nenhuma compra nesta fatura.</Texto>}
+      ) : <Texto cor="suave" style={{ textAlign: 'center' }}>{itens.length > 0 ? 'Nenhuma compra sua nesta fatura.' : 'Nenhuma compra nesta fatura.'}</Texto>}
       {situacao === 'paga' ? <Botao titulo="Desmarcar pagamento" tipo="vazado" aoTocar={() => void repo.marcarFatura(id, competencia, false)} /> : null}
     </Tela>
   );

@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 import type { Fatura } from '@/dados/panorama';
 import { diaCurto, diasEntre, type Dia } from '@/dominio/datas';
+import { formatarReais } from '@/dominio/dinheiro';
 import { andamentoDoCiclo, datasDaFatura } from '@/dominio/fatura';
 import { Barra, Cartela, Dinheiro, Texto } from './basico';
 import { espaco } from './tema';
@@ -21,7 +22,7 @@ export function descricaoDaFatura({ cartao, competencia, situacao }: Fatura, hoj
 
 /** A barra mostra quanto do ciclo já passou: perto do fim, vale esperar o fechamento. */
 export function LinhaDeFatura({ fatura, hoje }: { fatura: Fatura; hoje: Dia }) {
-  const { cartao, competencia, total, situacao, salario } = fatura;
+  const { cartao, competencia, total, meu, situacao, salario } = fatura;
   return (
     <Pressable accessibilityRole="button"
       onPress={() => router.push({ pathname: '/meio/[id]', params: { id: cartao.id, fatura: competencia } })}
@@ -34,6 +35,7 @@ export function LinhaDeFatura({ fatura, hoje }: { fatura: Fatura; hoje: Dia }) {
         {situacao === 'aberta' ? <Barra fracao={andamentoDoCiclo(competencia, cartao.ciclo, hoje)} /> : null}
         <View>
           <Texto tipo="nota" cor={situacao === 'vencida' ? 'alerta' : 'suave'}>{descricaoDaFatura(fatura, hoje)}</Texto>
+          {meu !== total ? <Texto tipo="nota" cor="suave">{`Sua parte: ${formatarReais(meu)}`}</Texto> : null}
           {salario ? <Texto tipo="nota" cor="suave">{`Sai do salário de ${diaCurto(salario)}`}</Texto> : null}
         </View>
       </Cartela>

@@ -146,6 +146,9 @@ function lerParcela(cartao: Campos, descricao: string): { parcela: number; parce
   return { ...umaSo, duvida: (parcelas ?? 1) > 1 || (parcela ?? 1) > 1 };
 }
 
+/** O número vem inteiro, com asteriscos ou só com o final. Com menos de quatro algarismos, não identifica nada. */
+const finalDoCartao = (cru: unknown) => /\d{4}$/.exec((texto(cru) ?? '').replace(/\D/g, ''))?.[0] ?? null;
+
 /** Null para o que não se lê, e para o que entra na conta: salário e Pix recebido não são compra. */
 function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
   const [id, data, quantia] = [texto(t.id), diaNoBrasil(t.date), numero(t.amount)];
@@ -172,6 +175,7 @@ function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
   return {
     id, tipo: gasto ? 'gasto' : 'receita', descricao, valor, data, compradaEm, parcela, parcelas, pendente,
     ramo: ramo ? String(ramo) : null,
+    final: finalDoCartao(cartao.cardNumber),
     motivo: porQueFicaDeFora(t, noCartao, gasto) ?? (semReais ? 'moeda' : duvida ? 'parcelas' : null),
   };
 }
@@ -223,7 +227,7 @@ export class Pluggy {
         id,
         tipo: conta.type === 'CREDIT' ? 'credito' : conta.subtype === 'SAVINGS_ACCOUNT' ? 'poupanca' : 'conta',
         nome: texto(conta.marketingName) ?? texto(conta.name) ?? 'Conta',
-        final: /\d{4}$/.exec(texto(conta.number)?.replace(/\D/g, '') ?? '')?.[0] ?? null,
+        final: finalDoCartao(conta.number),
       } satisfies ContaNoBanco];
     });
   }

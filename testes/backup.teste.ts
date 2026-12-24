@@ -38,12 +38,19 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     await repo.guardarChavesDaPluggy({ clientId: 'CLIENTE-VISIVEL', clientSecret: 'SEGREDO-VISIVEL' });
     await repo.criarConexao('0f0f', 'Banco Inventado');
     const doBanco = agrupar(['a', 'b'].map((id) => ({
-      id, tipo: 'gasto' as const, descricao: `LOJA ${id}`, valor: 1250, data: '2026-12-20', compradaEm: null, parcela: 1, parcelas: 1, pendente: false, ramo: null, motivo: null,
+      id, tipo: 'gasto' as const, descricao: `LOJA ${id}`, valor: 1250, data: '2026-12-20', compradaEm: null, parcela: 1, parcelas: 1, pendente: false, ramo: null, final: null, motivo: null,
     })));
     await repo.ligarConta({ contaId: 'conta-1', conexaoId: 1, meioId: cartao, desde: '2026-12-01' });
     await repo.receberDoBanco('conta-1', '2026-11-29', doBanco, '2026-12-22T12:00:00.000Z');
     await repo.deixarDeFora((await repo.comprasDoBanco())[0]!.id);
+    const ana = await repo.criarPessoa('Ana');
+    await repo.responderFinais(cartao, ['5678'], ana);
+    await repo.criarLancamento({
+      tipo: 'gasto', descricao: 'Livraria', valor: 5000, data: '2026-12-22', meioId: cartao, categoriaId: null, parcelas: 1, ajusteFatura: 1, pessoaId: ana,
+    });
+    await repo.registrarAcerto(ana, cartao, '2027-02', 2000);
     const comprasAntes = await repo.comprasDoBanco();
+    const [partesAntes, donosAntes] = [await repo.partesDasFaturas(), await repo.donosDosFinais()];
     const arquivo = await gerarBackup(repo, "x'00' senha do backup");
     expect(await repo.chavesDaPluggy()).toMatchObject({ clientSecret: 'SEGREDO-VISIVEL' });
     expect(fs.readFileSync(fileURLToPath(arquivo.uri)).includes('CARTAO-VISIVEL')).toBe(false);
@@ -64,6 +71,8 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     expect(acompanhar((await volta.investimentos())[0]!.registros).rendimento).toBe(200000);
     // As chaves da Pluggy não saem do aparelho; o banco adicionado continua anotado.
     expect([await volta.chavesDaPluggy(), (await volta.conexoes()).length]).toEqual([null, 1]);
+    expect(partesAntes).toMatchObject([{ nome: 'Ana', valor: 5000, recebido: 2000 }]);
+    expect([await volta.partesDasFaturas(), await volta.donosDosFinais()]).toEqual([partesAntes, donosAntes]);
     // E o que já foi tratado não volta como novo.
     expect(await volta.comprasDoBanco()).toEqual(comprasAntes);
     await volta.receberDoBanco('conta-1', '2026-11-29', doBanco, '2026-12-23T12:00:00.000Z');

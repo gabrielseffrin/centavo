@@ -3,14 +3,16 @@ import type { Centavos } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra, situacaoDaFatura, type SituacaoDaFatura } from '@/dominio/fatura';
 import { diaDoPagamento, periodoDoDia, periodoDoMes, somarDias, type Periodo, type RegraDePagamento } from '@/dominio/periodo';
 import {
-  ehCartao, type Cartao, type DescontoEmFolha, type EntradaFixa, type EntradaRecebida, type MovimentoDoPeriodo, type Repositorio,
-  type TotalDaCategoria,
+  ehCartao, type Cartao, type DescontoEmFolha, type EntradaFixa, type EntradaRecebida, type FinalDoCartao, type MovimentoDoPeriodo,
+  type ParteDaFatura, type Repositorio, type TotalDaCategoria,
 } from './repositorio';
 
 export type Fatura = {
   cartao: Cartao;
   competencia: Competencia;
   total: Centavos;
+  /** O que sobra do total sem a parte de quem mais usa o cartão. */
+  meu: Centavos;
   situacao: SituacaoDaFatura;
   /** O dia do salário que paga esta fatura, quando há salário cadastrado. */
   salario: Dia | null;
@@ -19,13 +21,14 @@ export type Fatura = {
 export async function fatura(
   repo: Repositorio, cartao: Cartao, competencia: Competencia, hoje: Dia, regra: RegraDePagamento | null,
 ): Promise<Fatura> {
-  const [total, paga] = await Promise.all([
+  const [total, dosOutros, paga] = await Promise.all([
     repo.totalDaFatura(cartao.id, competencia),
+    repo.parteDosOutros(cartao.id, competencia),
     repo.faturaEstaPaga(cartao, competencia),
   ]);
   const { vencimento } = datasDaFatura(competencia, cartao.ciclo);
   return {
-    cartao, competencia, total,
+    cartao, competencia, total, meu: total - dosOutros,
     situacao: situacaoDaFatura(competencia, cartao.ciclo, hoje, paga),
     salario: regra && periodoDoDia(vencimento, regra).inicio,
   };
@@ -46,6 +49,41 @@ export async function faturasDeAgora(repo: Repositorio, hoje: Dia, regra: RegraD
   const faturas = pares.flat();
   const faltaPagar = (f: Fatura) => f.situacao !== 'aberta';
   return [...faturas.filter(faltaPagar), ...faturas.filter((f) => !faltaPagar(f))];
+}
+
+/** Quem foi cadastrado agora não aparece devendo os meses de antes, que já foram acertados fora do app. */
+const FOLGA_DO_CADASTRO = 31;
+
+export type Parte = ParteDaFatura & {
+  /** Null quando a fatura é de antes do cadastro: não há o que acertar. Negativo é o que a pessoa mandou a mais. */
+  falta: Centavos | null;
+  fechada: boolean;
+};
+
+/** O que cada pessoa gastou nos cartões, fatura por fatura, e quanto falta mandar. */
+export async function partes(repo: Repositorio, hoje: Dia): Promise<Parte[]> {
+  return (await repo.partesDasFaturas()).map((parte) => {
+    const { fechamento, vencimento } = datasDaFatura(parte.competencia, parte.cartao.ciclo);
+    const antiga = vencimento < parte.cartao.criadoEm || vencimento < somarDias(parte.pessoaDesde, -FOLGA_DO_CADASTRO);
+    return { ...parte, falta: antiga ? null : parte.valor - parte.recebido, fechada: hoje >= fechamento };
+  });
+}
+
+export type FinaisSemDono = { cartao: Cartao; finais: FinalDoCartao[]; temOutraPessoa: boolean };
+
+/**
+ * Cartões com um final que ninguém disse de quem é. Um final só, ou um virtual novo no cartão de quem já respondeu que usa
+ * sozinho, não muda conta nenhuma: não há o que perguntar.
+ */
+export async function finaisSemDono(repo: Repositorio): Promise<FinaisSemDono[]> {
+  const cartoes = (await repo.meios()).filter(ehCartao);
+  const lidos = await Promise.all(cartoes.map(async (cartao) => ({ cartao, todos: await repo.finaisDoCartao(cartao.id) })));
+  return lidos.flatMap(({ cartao, todos }) => {
+    const finais = todos.filter((f) => f.donoId === undefined);
+    const temOutraPessoa = todos.some((f) => f.donoId);
+    const respondeu = finais.length < todos.length;
+    return finais.length > 0 && (respondeu ? temOutraPessoa : todos.length > 1) ? [{ cartao, finais, temOutraPessoa }] : [];
+  });
 }
 
 const somar = (partes: { total: Centavos }[]) => partes.reduce((soma, { total }) => soma + total, 0);
@@ -142,6 +180,7 @@ export async function resumo(repo: Repositorio, mes: Competencia | null, hoje: D
     regra, periodo,
     sai: movimento.sai,
     noVale: movimento.noVale,
+    dosOutros: movimento.dosOutros,
     noConvenio: somar(agora),
     porCategoria: juntarCategorias([...movimento.porCategoria, ...agora]),
     entra, guardado,

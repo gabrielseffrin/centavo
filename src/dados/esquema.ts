@@ -194,6 +194,42 @@ const MIGRACOES = [
   ) STRICT;
   CREATE INDEX transacoes_por_compra ON transacoes_do_banco (compra_id);
   `,
+  `
+  -- Quem mais usa os cartões de quem é dono do app. O dono não é uma linha: onde houver \`pessoa_id\`, NULL é ele.
+  -- Arquivada não aparece mais para escolher, mas o que já é dela continua sendo.
+  CREATE TABLE pessoas (
+    id INTEGER PRIMARY KEY,
+    nome TEXT NOT NULL,
+    criado_em TEXT NOT NULL,
+    arquivada INTEGER NOT NULL DEFAULT 0 CHECK (arquivada IN (0, 1))
+  ) STRICT;
+
+  -- De quem é cada final do mesmo cartão: o titular, o adicional, os virtuais. Sem linha, ninguém respondeu ainda.
+  CREATE TABLE donos_dos_finais (
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    final TEXT NOT NULL,
+    pessoa_id INTEGER REFERENCES pessoas (id) ON DELETE CASCADE,
+    PRIMARY KEY (meio_id, final)
+  ) STRICT;
+
+  -- Escolhida à mão, a resposta sobre o final não muda mais a compra.
+  ALTER TABLE lancamentos ADD COLUMN pessoa_id INTEGER REFERENCES pessoas (id) ON DELETE SET NULL;
+  ALTER TABLE lancamentos ADD COLUMN pessoa_escolhida INTEGER NOT NULL DEFAULT 0 CHECK (pessoa_escolhida IN (0, 1));
+  CREATE INDEX lancamentos_por_pessoa ON lancamentos (pessoa_id) WHERE pessoa_id IS NOT NULL;
+
+  -- Quanto a pessoa já mandou da parte dela em uma fatura. Negativo se o dono do app devolveu.
+  CREATE TABLE acertos (
+    pessoa_id INTEGER NOT NULL REFERENCES pessoas (id) ON DELETE CASCADE,
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    competencia TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL,
+    PRIMARY KEY (pessoa_id, meio_id, competencia)
+  ) STRICT;
+
+  -- As compras já lidas não têm o final. A próxima busca lê tudo de novo e o preenche.
+  ALTER TABLE compras_do_banco ADD COLUMN final TEXT;
+  UPDATE pluggy_contas SET lida_em = NULL WHERE meio_id IN (SELECT id FROM meios WHERE tipo = 'credito');
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

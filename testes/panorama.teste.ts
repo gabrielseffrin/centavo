@@ -10,6 +10,7 @@ describe('panorama', () => {
   const repo = (paga: boolean) => ({
     meios: async () => [cartao(1, 'Itaú', 28, 5), cartao(2, 'Mercado Pago', 15, 22)],
     totalDaFatura: async (id: number, c: string) => (id === 1 && c === '2026-12' ? 0 : 100),
+    parteDosOutros: async () => 0,
     faturaEstaPaga: async () => paga,
   }) as unknown as Repositorio;
 

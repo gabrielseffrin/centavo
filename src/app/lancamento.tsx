@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
   ehCartao, ehConvenio, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
-  type EntradaRecebida, type Lancamento, type Meio,
+  type EntradaRecebida, type Lancamento, type Meio, type Pessoa,
 } from '@/dados/repositorio';
 import { parecidos } from '@/dominio/comprasDoBanco';
 import { diaCurto, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
@@ -18,6 +18,7 @@ import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Escolha, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { EscolhaDeDono } from '@/ui/Dono';
 import { escolherDia } from '@/ui/escolherDia';
 import { espaco } from '@/ui/tema';
 
@@ -27,16 +28,17 @@ export default function TelaDeLancamento() {
   /** `foto` muda a cada leitura da câmera: o formulário recomeça do topo, com o que ela deixou no rascunho. */
   const { id, foto, compra: compraId } = useLocalSearchParams<{ id?: string; foto?: string; compra?: string }>();
   const carregado = useConsulta(async (r) => {
-    const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca] = await Promise.all([
+    const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, pessoas, donos, donoGravado] = await Promise.all([
       r.meios(), r.categorias(), id ? r.lancamento(Number(id)) : null, r.preferencia('ultimo-meio'),
-      r.entradasFixas(), r.entradasRecebidas(), id ? r.cobrancaGravada(Number(id)) : null,
+      r.entradasFixas(), r.entradasRecebidas(), id ? r.cobrancaGravada(Number(id)) : null, r.pessoas(), r.donosDosFinais(),
+      id ? r.donoGravado(Number(id)) : null,
     ]);
     // Uma compra continua podendo ser corrigida depois que o cartão ou o convênio dela saiu da lista.
     const arquivado = existente && !ativos.some((m) => m.id === existente.meioId) ? await r.meio(existente.meioId) : null;
     const meios = arquivado ? [...ativos, arquivado] : ativos;
     const compra = compraId ? (await comprasParaLancar(r)).find((c) => c.id === Number(compraId)) ?? null : null;
     const ligada = compra?.lancamentoId ? await r.lancamento(compra.lancamentoId) : null;
-    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada };
+    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado };
   }, [id, compraId]);
 
   return (
@@ -49,9 +51,11 @@ export default function TelaDeLancamento() {
 }
 
 /** `compra` veio do banco, e `ligada` é o lançamento que ela já tem. */
-function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada }: {
-  id: number | null; meios: Meio[]; categorias: Categoria[]; existente: DadosDoLancamento | null; ultimoMeio: number | null;
+function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado }: {
+  id: number | null; meios: Meio[]; categorias: Categoria[]; existente: Lancamento | null; ultimoMeio: number | null;
   entradas: EntradaFixa[]; recebidas: EntradaRecebida[]; cobranca: Cobranca | null; compra: CompraParaLancar | null; ligada: Lancamento | null;
+  pessoas: Pessoa[]; donos: { meioId: number; final: string; donoId: number | null }[];
+  donoGravado: { final: string | null; escolhido: number } | null;
 }) {
   const repo = useRepositorio();
   const avulso = id === null && !compra;
@@ -96,6 +100,16 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   const meio = meios.find((m) => m.id === dados.meioId);
   const cartao = meio && ehCartao(meio) ? meio : null;
   const convenio = meio && ehConvenio(meio) ? meio : null;
+  // Enquanto ninguém escolhe, vale o que está gravado ou o que o final do cartão diz.
+  const final = donoGravado ? donoGravado.final : compra ? compra.final : nota?.finalDoCartao;
+  const doFinal = donos.find((d) => d.meioId === dados.meioId && d.final === final)?.donoId ?? null;
+  // A resposta sobre o final é de cada cartão, e a devolução é de quem comprou só enquanto é devolução.
+  const mesmo = (de: { meioId: number; tipo: string } | null) => de?.meioId === dados.meioId && de.tipo === dados.tipo;
+  const sugerido = existente && (donoGravado?.escolhido || mesmo(existente)) ? existente.donoId : mesmo(compra) ? compra?.sugerido?.id ?? null : doFinal;
+  const donoId = dados.pessoaId !== undefined ? dados.pessoaId : sugerido;
+  // Quem já saiu da lista continua podendo aparecer no que era seu, até na devolução que chega depois.
+  const jaEra = existente?.donoId ? { id: existente.donoId, nome: existente.donoNome! } : compra?.sugerido;
+  const podemSer = jaEra && !pessoas.some((p) => p.id === jaEra.id) ? [...pessoas, jaEra] : pessoas;
   const daVez = categorias.filter((c) => c.tipo === dados.tipo);
   // Trocar de meio ou de tipo não apaga o número lido ou escolhido: ele só não vale onde não há parcelas.
   const parcelavel = dados.tipo === 'gasto' && (cartao ?? convenio) !== null;
@@ -307,6 +321,13 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         {cartao ? linhaDoCartao(cartao) : null}
         {convenio ? linhaDoConvenio(convenio) : null}
       </Cartela>
+
+      {cartao && podemSer.length > 0 ? (
+        <Secao titulo="De quem é">
+          <EscolhaDeDono pessoas={podemSer} valor={donoId} aoEscolher={(pessoaId) => mudar({ pessoaId })} />
+          {donoId ? <Texto tipo="nota" cor="suave">Fica na fatura, mas não entra nos seus gastos.</Texto> : null}
+        </Secao>
+      ) : null}
 
       <Secao titulo="Categoria">
         <Escolha valor={dados.categoriaId} aoEscolher={(c) => mudar({ categoriaId: c === dados.categoriaId ? null : c })}
