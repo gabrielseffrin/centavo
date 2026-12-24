@@ -230,6 +230,45 @@ const MIGRACOES = [
   ALTER TABLE compras_do_banco ADD COLUMN final TEXT;
   UPDATE pluggy_contas SET lida_em = NULL WHERE meio_id IN (SELECT id FROM meios WHERE tipo = 'credito');
   `,
+  `
+  -- Os dados da Pluggy cujos investimentos já foram lidos até o fim, como lida_em nas contas.
+  ALTER TABLE pluggy_conexoes ADD COLUMN investimentos_lidos_em TEXT;
+  -- O dia da última leitura deles sem nenhum erro. Fica para trás de propósito quando o banco para de mandar os
+  -- investimentos: é o que separa a aplicação que parou sozinha do banco que parou inteiro. NULL: a Pluggy não diz.
+  ALTER TABLE pluggy_conexoes ADD COLUMN investimentos_de TEXT;
+
+  -- O que o banco diz que a pessoa tem hoje. É só uma cópia: a leitura seguinte a refaz, e nada daqui mexe na sobra do
+  -- salário. O que entra no total é decidido ao mostrar.
+  CREATE TABLE posicoes_do_banco (
+    -- O código da Pluggy ou, no saldo reservado, o da conta com o da reserva. Muda quando a pessoa reconecta o banco.
+    id TEXT PRIMARY KEY,
+    conexao_id INTEGER NOT NULL REFERENCES pluggy_conexoes (id) ON DELETE CASCADE,
+    -- Só no saldo reservado de uma conta, que é como vem o cofrinho do Mercado Pago.
+    conta_id TEXT,
+    -- Como a Pluggy escreve, sem CHECK: ela cria tipos sem avisar.
+    classe TEXT,
+    subtipo TEXT,
+    situacao TEXT,
+    nome TEXT NOT NULL,
+    -- Os dois NULL: o banco não informou o valor em reais. Zero no líquido: acabou, e fica guardada só a escolha da pessoa.
+    liquido_centavos INTEGER,
+    bruto_centavos INTEGER,
+    -- NULL quando o banco não diz, e então não há rendimento a mostrar.
+    aplicado_centavos INTEGER,
+    aplicado_em TEXT,
+    vencimento TEXT,
+    -- O dia a que o valor se refere, e não o da busca.
+    dia TEXT NOT NULL,
+    -- A escolha da pessoa. NULL: o app decide se entra no total.
+    contar INTEGER CHECK (contar IN (0, 1))
+  ) STRICT;
+
+  -- Se o banco já mostra o dinheiro deste cadastro. NULL: falta responder. 1: só o valor do banco entra no total.
+  ALTER TABLE investimentos ADD COLUMN no_banco INTEGER CHECK (no_banco IN (0, 1));
+
+  -- A primeira abertura já traz os investimentos, sem esperar a hora da próxima busca.
+  DELETE FROM preferencias WHERE chave = 'busca-do-banco';
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

@@ -49,6 +49,14 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
       tipo: 'gasto', descricao: 'Livraria', valor: 5000, data: '2026-12-22', meioId: cartao, categoriaId: null, parcelas: 1, ajusteFatura: 1, pessoaId: ana,
     });
     await repo.registrarAcerto(ana, cartao, '2027-02', 2000);
+    await repo.receberPosicoes({ id: 1, itemId: '0f0f' }, {
+      investimentos: [{
+        id: 'p1', contaId: null, classe: 'FIXED_INCOME', subtipo: 'CDB', situacao: 'ACTIVE', nome: 'CDB', liquido: 150000, bruto: 151000, aplicado: 140000,
+        aplicadoEm: '2026-08-10', vencimento: '2028-02-10', dia: '2026-12-21', encerrada: false,
+      }],
+      reservas: [], lidosEm: '2026-12-22T12:00:00.000Z', investimentosDe: '2026-12-22', dadosDe: '2026-12-22',
+    });
+    const posicoesAntes = await repo.posicoes();
     const comprasAntes = await repo.comprasDoBanco();
     const [partesAntes, donosAntes] = [await repo.partesDasFaturas(), await repo.donosDosFinais()];
     const arquivo = await gerarBackup(repo, "x'00' senha do backup");
@@ -71,6 +79,8 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     expect(acompanhar((await volta.investimentos())[0]!.registros).rendimento).toBe(200000);
     // As chaves da Pluggy não saem do aparelho; o banco adicionado continua anotado.
     expect([await volta.chavesDaPluggy(), (await volta.conexoes()).length]).toEqual([null, 1]);
+    expect(posicoesAntes).toMatchObject([{ id: 'p1', dia: '2026-12-21' }]);
+    expect(await volta.posicoes()).toEqual(posicoesAntes);
     expect(partesAntes).toMatchObject([{ nome: 'Ana', valor: 5000, recebido: 2000 }]);
     expect([await volta.partesDasFaturas(), await volta.donosDosFinais()]).toEqual([partesAntes, donosAntes]);
     // E o que já foi tratado não volta como novo.

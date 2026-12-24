@@ -106,7 +106,9 @@ describe('lê a resposta', () => {
     const lastUpdatedAt = '2026-12-20T12:00:00.000Z';
     const item = { connector: { id: 200, name: 'MeuPluggy' }, status: 'UPDATED', executionStatus: 'SUCCESS', lastUpdatedAt, consentExpiresAt: null };
     vi.useFakeTimers({ now: new Date('2026-12-23T12:00:00.000Z') });
-    expect(await situacao(item)).toEqual({ situacao: 'em-dia', atualizadaEm: new Date(lastUpdatedAt), autorizadaAte: null });
+    expect(await situacao(item)).toEqual({
+      situacao: 'em-dia', atualizadaEm: new Date(lastUpdatedAt), autorizadaAte: null, soAsCompras: false, investimentos: { de: new Date(lastUpdatedAt), aviso: null },
+    });
     vi.setSystemTime(new Date('2026-12-23T12:00:01.000Z'));
     expect((await situacao(item)).situacao).toBe('parada');
   });

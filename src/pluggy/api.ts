@@ -3,6 +3,7 @@ import { PARCELA_NO_FIM, type Transacao } from '@/dominio/comprasDoBanco';
 import type { Dia } from '@/dominio/datas';
 import { MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
 import { semAcento } from '@/dominio/nota/palavras';
+import type { PosicaoLida } from '@/dominio/posicoes';
 
 /** O mesmo de `app.config.ts`: o Android barra qualquer outro. */
 export const ENDERECO = 'https://api.pluggy.ai';
@@ -80,24 +81,53 @@ export async function abrirSessao({ clientId, clientSecret }: Chaves): Promise<s
  */
 export type Situacao = 'em-dia' | 'parcial' | 'parada' | 'atualizando' | 'autorizar' | 'no-banco' | 'falhou';
 /** O nome do banco não vem daqui: pelo Passport, a Pluggy chama todos de "MeuPluggy". */
-export type SituacaoDaConexao = { situacao: Situacao; atualizadaEm: Date | null; autorizadaAte: Date | null };
-export type ContaNoBanco = { id: string; tipo: 'credito' | 'poupanca' | 'conta'; nome: string; final: string | null };
+export type SituacaoDaConexao = {
+  situacao: Situacao; atualizadaEm: Date | null; autorizadaAte: Date | null;
+  /** Está `parada` só para as compras: as contas e o resto chegam em dia. */
+  soAsCompras: boolean;
+  /** `de`: a última leitura dos investimentos sem nenhum erro. Uma parte deles pode ser mais nova. Null quando não houve. */
+  investimentos: { de: Date | null; aviso: AvisoDeInvestimentos | null };
+};
+/** O que falta para os investimentos virem: autorizar no site da Pluggy, aprovar no app do banco ou esperar o mês virar. */
+export type AvisoDeInvestimentos = 'sem-permissao' | 'aprovar' | 'limite' | 'parados';
+export type ContaNoBanco = {
+  id: string; tipo: 'credito' | 'poupanca' | 'conta'; nome: string; final: string | null;
+  /** O saldo reservado, como o cofrinho do Mercado Pago. Vazio: o banco diz que não há. Ausente: ele não disse nada. */
+  reservas?: PosicaoLida[];
+};
 
 /** O normal é a Pluggy atualizar todo dia. */
 const PARADA_MS = 3 * 24 * 60 * 60 * 1000;
+const velha = (data: Date | null) => data !== null && Date.now() - data.getTime() > PARADA_MS;
+function parou({ statusDetail, createdAt }: Campos, nome: string): boolean {
+  const parte = campos(campos(statusDetail)[nome]);
+  return parte.isUpdated === false && velha(momento(parte.lastUpdatedAt) ?? momento(createdAt));
+}
 
-function lerSituacao({ status, executionStatus, statusDetail, createdAt }: Campos, atualizadaEm: Date | null): Situacao {
+function lerSituacao(item: Campos, atualizadaEm: Date | null): Situacao {
+  const { status, executionStatus } = item;
   if (status === 'UPDATED') {
-    const velha = (data: Date | null) => data !== null && Date.now() - data.getTime() > PARADA_MS;
     // No limite mensal do banco, a conexão segue se atualizando, mas as compras não vêm.
-    const semCompras = ['accounts', 'creditCards', 'transactions'].map((parte) => campos(campos(statusDetail)[parte]))
-      .some((parte) => parte.isUpdated === false && velha(momento(parte.lastUpdatedAt) ?? momento(createdAt)));
-    if (semCompras || velha(atualizadaEm)) return 'parada';
+    if (velha(atualizadaEm) || ['accounts', 'creditCards', 'transactions'].some((parte) => parou(item, parte))) return 'parada';
     return executionStatus === 'PARTIAL_SUCCESS' ? 'parcial' : 'em-dia';
   }
   if (status === 'UPDATING') return 'atualizando';
   if (status !== 'OUTDATED') return 'autorizar';
   return executionStatus === 'ACCOUNT_NEEDS_ACTION' || executionStatus === 'USER_AUTHORIZATION_PENDING' ? 'no-banco' : 'falhou';
+}
+
+function lerInvestimentos({ statusDetail, createdAt }: Campos, atualizadaEm: Date | null): SituacaoDaConexao['investimentos'] {
+  const { isUpdated, lastUpdatedAt, warnings } = campos(campos(statusDetail).investments);
+  const de = isUpdated === false ? momento(lastUpdatedAt) : atualizadaEm;
+  const avisos = (Array.isArray(warnings) ? warnings : []).map(campos);
+  const tem = (codigo: string) => avisos.some((a) => a.code === codigo);
+  // O código varia entre INV_004, 004 e 423. O 423 solto na mensagem pode ser parte do código de uma aplicação.
+  const semMaisConsultas = avisos.some((a) => a.code === '423' || /monthly|HTTP 423/i.test(texto(a.message) ?? ''));
+  const desde = de ?? momento(createdAt);
+  // 002: falta aprovar no banco. 003 e 005: a pessoa não tem investimentos lá, ou o banco não oferece algum tipo. Podem vir junto de uma falha.
+  const falhou = avisos.length === 0 || avisos.some((a) => !['INV_002', 'INV_003', 'INV_005'].includes(texto(a.code) ?? ''));
+  const parados = isUpdated === false && falhou && velha(desde);
+  return { de, aviso: tem('INV_001') ? 'sem-permissao' : semMaisConsultas ? 'limite' : parados ? 'parados' : tem('INV_002') ? 'aprovar' : null };
 }
 
 /** Meia-noite em ponto, em UTC, é um dia sem hora. O resto é um instante, que passa para o horário de Brasília. */
@@ -180,6 +210,58 @@ function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
   };
 }
 
+/** Zero é o que o banco não informou: o que acabou vem como resgatado. */
+const centavos = (valor: unknown) => Math.round((numero(valor) ?? 0) * 100) || null;
+const positivo = (valor: unknown) => {
+  const lido = centavos(valor);
+  return lido && lido > 0 ? lido : null;
+};
+/** Já veio 0001-01-01 no lugar de uma data. */
+const diaDeVerdade = (valor: unknown) => {
+  const dia = diaNoBrasil(valor);
+  return dia && dia >= '1900' ? dia : null;
+};
+const emReais = (moeda: unknown) => !texto(moeda) || moeda === 'BRL';
+
+function lerPosicao(i: Campos): PosicaoLida[] {
+  const id = texto(i.id);
+  if (!id) return [];
+  const real = emReais(i.currencyCode);
+  const [liquido, bruto] = [real ? positivo(i.balance) : null, real ? positivo(i.amount) : null];
+  const classe = texto(i.type);
+  const situacao = texto(i.status);
+  return [{
+    id, contaId: null, classe, subtipo: texto(i.subtype), situacao, nome: texto(i.name) ?? 'Investimento',
+    liquido, bruto,
+    aplicado: real ? positivo(i.amountOriginal) : null,
+    // Em ação e fundo, issueDate é quando o ativo foi criado.
+    aplicadoEm: diaDeVerdade(i.purchaseDate) ?? (classe === 'FIXED_INCOME' ? diaDeVerdade(i.issueDate) : null),
+    vencimento: diaDeVerdade(i.dueDate), dia: diaDeVerdade(i.date),
+    // No Open Finance, quantidade zero e valor zero querem dizer que não há mais posição, mesmo que ela venha como ativa.
+    encerrada: situacao === 'TOTAL_WITHDRAWAL' ? (liquido ?? bruto) === null || i.quantity === 0
+      : situacao !== 'PENDING' && (liquido ?? bruto) === null && i.quantity === 0,
+  }];
+}
+
+/** O que não diz nada fica sem resposta, e não vazio: um cofrinho não pode sumir por uma leitura ruim. */
+function lerReservas(contaId: string, { hasReservedBalance, reservedBalances }: Campos): PosicaoLida[] | undefined {
+  const lista = Array.isArray(reservedBalances) ? reservedBalances.map(campos) : [];
+  if (lista.length === 0) return hasReservedBalance === false ? [] : undefined;
+  return lista.map((r, i) => {
+    const nome = texto(r.name);
+    // Um exemplo da Pluggy vem sem o código. Só o nome juntaria dois cofrinhos que se chamam igual.
+    const codigo = texto(r.identification) ?? `${nome ?? ''}#${i}`;
+    const partes = (Array.isArray(r.availableAmounts) ? r.availableAmounts : []).map(campos).filter((a) => emReais(a.currencyCode));
+    // O cofrinho esvaziado vem com zero. Sem nenhum valor, o banco só não informou.
+    const liquido = partes.length === 0 ? null : partes.reduce((soma, a) => soma + (centavos(a.amount) ?? 0), 0);
+    return {
+      id: `${contaId}/${codigo}`, contaId, classe: null, subtipo: null, situacao: null, nome: nome ?? 'Reservado na conta',
+      liquido, bruto: null, aplicado: null, aplicadoEm: null, vencimento: null, dia: null,
+      encerrada: liquido !== null && liquido <= 0,
+    };
+  });
+}
+
 /** De propósito, só lê: aqui não há como criar, mudar nem apagar nada na conta da Pluggy. */
 export class Pluggy {
   private sessao: Promise<string> | null = null;
@@ -215,7 +297,12 @@ export class Pluggy {
   async conexao(itemId: string): Promise<SituacaoDaConexao> {
     const item = await this.ler(`/items/${encodeURIComponent(itemId)}`);
     const atualizadaEm = momento(item.lastUpdatedAt);
-    return { situacao: lerSituacao(item, atualizadaEm), atualizadaEm, autorizadaAte: momento(item.consentExpiresAt) };
+    const situacao = lerSituacao(item, atualizadaEm);
+    return {
+      situacao, atualizadaEm, autorizadaAte: momento(item.consentExpiresAt),
+      soAsCompras: situacao === 'parada' && !velha(atualizadaEm) && !parou(item, 'accounts'),
+      investimentos: lerInvestimentos(item, atualizadaEm),
+    };
   }
 
   async contas(itemId: string): Promise<ContaNoBanco[]> {
@@ -228,25 +315,38 @@ export class Pluggy {
         tipo: conta.type === 'CREDIT' ? 'credito' : conta.subtype === 'SAVINGS_ACCOUNT' ? 'poupanca' : 'conta',
         nome: texto(conta.marketingName) ?? texto(conta.name) ?? 'Conta',
         final: finalDoCartao(conta.number),
+        reservas: lerReservas(id, campos(conta.bankData)),
       } satisfies ContaNoBanco];
     });
   }
 
-  /** Tudo o que há na conta desde um dia, com as parcelas futuras. Se uma página falhar, falha tudo: uma lista pela metade pareceria inteira. */
-  async transacoes(contaId: string, desde: Dia, noCartao: boolean): Promise<Transacao[]> {
-    const lidas = new Map<string, Transacao>();
-    const filtros = `accountId=${encodeURIComponent(contaId)}&dateFrom=${desde}`;
-    const paginas = new Set<string>();
+  /** Se uma página falhar, falha tudo: uma lista pela metade pareceria inteira. */
+  private async paginas(caminho: string): Promise<Campos[]> {
+    const lidas: Campos[] = [];
+    const vistas = new Set<string>();
     for (let pagina: string | null = ''; pagina !== null;) {
-      const { results, next } = await this.ler(`/v2/transactions?${filtros}${pagina && `&after=${pagina}`}`);
+      const { results, next } = await this.ler(`${caminho}${pagina && `&after=${pagina}`}`);
       if (!Array.isArray(results)) throw new FalhaDaPluggy('recusou');
-      for (const lida of results.map((t) => lerTransacao(campos(t), noCartao))) if (lida) lidas.set(lida.id, lida);
+      lidas.push(...results.map(campos));
       // `next` traz o endereço da próxima página, mas pode perder o filtro de data: só interessa o marcador.
-      const seguinte = /[?&]after=([^&]+)/.exec(texto(next) ?? '')?.[1] ?? null;
-      if (texto(next) && (!seguinte || paginas.has(seguinte))) throw new FalhaDaPluggy('recusou');
-      if (seguinte) paginas.add(seguinte);
+      const seguinte: string | null = /[?&]after=([^&]+)/.exec(texto(next) ?? '')?.[1] ?? null;
+      if (texto(next) && (!seguinte || vistas.has(seguinte))) throw new FalhaDaPluggy('recusou');
+      if (seguinte) vistas.add(seguinte);
       pagina = seguinte;
     }
-    return [...lidas.values()];
+    return lidas;
+  }
+
+  /** Tudo o que há na conta desde um dia, com as parcelas futuras. */
+  async transacoes(contaId: string, desde: Dia, noCartao: boolean): Promise<Transacao[]> {
+    const cruas = await this.paginas(`/v2/transactions?accountId=${encodeURIComponent(contaId)}&dateFrom=${desde}`);
+    const lidas = cruas.map((t) => lerTransacao(t, noCartao)).filter((t) => t !== null);
+    return [...new Map(lidas.map((t) => [t.id, t])).values()];
+  }
+
+  /** O que o banco diz que a pessoa tem investido, inclusive o que ele já dá como resgatado. */
+  async investimentos(itemId: string): Promise<PosicaoLida[]> {
+    const lidas = (await this.paginas(`/v2/investments?itemId=${encodeURIComponent(itemId)}`)).flatMap(lerPosicao);
+    return [...new Map(lidas.map((p) => [p.id, p])).values()];
   }
 }

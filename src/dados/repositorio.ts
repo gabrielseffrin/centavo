@@ -1,13 +1,14 @@
 import {
   descartada, ficaDeFora, ligarIguais, mesmaNoBanco, mesmoValor, reconhecer, type CompraGravada, type CompraLida, type Lancado,
 } from '@/dominio/comprasDoBanco';
-import { competenciaDoDia, diaCompleto, hoje, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
+import { competenciaDoDia, diaCompleto, diasEntre, hoje, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
 import { donosDasDevolucoes } from '@/dominio/devolucoes';
 import { dividirEmParcelas, type Centavos } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra, type Ciclo } from '@/dominio/fatura';
 import type { DadosDoRegistro, Registro, TipoDeInvestimento } from '@/dominio/investimento';
 import { semAcento } from '@/dominio/nota/palavras';
 import { diaDoPagamento, mesDoDesconto, type FimDeSemana, type Periodo, type Recebido, type RegraDePagamento } from '@/dominio/periodo';
+import { diaDoValor, porQueFicaFora, type PosicaoDoBanco, type PosicaoLida } from '@/dominio/posicoes';
 import type { Chaves } from '@/pluggy/api';
 import type { Banco } from './banco';
 
@@ -94,7 +95,22 @@ export type EntradaFixa = DadosDaEntradaFixa & {
   id: number; meioNome: string; meioTipo: TipoDeMeio; meioCriadoEm: Dia; criadoEm: Dia;
 };
 /** Um banco autorizado no site da Pluggy. `itemId` é o código que ela dá a cada um. */
-export type Conexao = { id: number; itemId: string; instituicao: string };
+export type Conexao = {
+  id: number; itemId: string; instituicao: string;
+  /** Como `lidaEm` nas contas. */
+  investimentosLidosEm: string | null;
+  /** O dia da última leitura dos investimentos sem nenhum erro. Null: não houve. */
+  investimentosDe: Dia | null;
+};
+
+/** O que a Pluggy tem de um banco. As duas datas podem ser diferentes: os investimentos às vezes param, e o resto não. */
+export type PosicoesRecebidas = {
+  investimentos: PosicaoLida[];
+  reservas: { contaId: string; reservas: PosicaoLida[] }[];
+  lidosEm: string | null;
+  investimentosDe: Dia | null;
+  dadosDe: Dia;
+};
 
 /** Uma conta do banco e onde ela entra no app. `lidaEm` é o momento dos dados que já foram lidos até o fim. */
 export type ContaLigada = { contaId: string; conexaoId: number; meioId: number; desde: Dia; lidaEm: string | null };
@@ -139,7 +155,11 @@ export type DadosDoInvestimento = {
   tipo: TipoDeInvestimento;
   vencimento: Dia | null;
 };
-export type Investimento = DadosDoInvestimento & { id: number; registros: Registro[] };
+export type Investimento = DadosDoInvestimento & {
+  id: number; registros: Registro[];
+  /** Se o banco já mostra este dinheiro. Null: ninguém respondeu. */
+  noBanco: boolean | null;
+};
 /** O que já havia ao cadastrar. `aplicado` é null quando a pessoa não sabe quanto disso é rendimento. */
 export type JaInvestido = { valor: Centavos; aplicado: Centavos | null };
 
@@ -228,6 +248,36 @@ const selectLivres = (ligacao = '') => `
 export const BUSCA_DO_BANCO = 'busca-do-banco';
 
 const ULTIMO_CONVENIO = `SELECT * FROM meios WHERE modalidade = 'convenio' ORDER BY arquivado, id DESC LIMIT 1`;
+
+const sim = (valor: number | null) => (valor === null ? null : valor === 1);
+
+/** O que sumiu da lista do banco há mais tempo que isto não volta. */
+const DIAS_ATE_ESQUECER = 90;
+
+async function gravarPosicao(banco: Banco, conexaoId: number, p: PosicaoLida, dia: Dia): Promise<void> {
+  const semValor = 'COALESCE(excluded.liquido_centavos, excluded.bruto_centavos) IS NULL';
+  await banco.runAsync(
+    `INSERT INTO posicoes_do_banco (id, conexao_id, conta_id, classe, subtipo, situacao, nome, liquido_centavos, bruto_centavos,
+       aplicado_centavos, aplicado_em, vencimento, dia)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET conexao_id = excluded.conexao_id, classe = excluded.classe, subtipo = excluded.subtipo,
+       situacao = excluded.situacao, nome = excluded.nome, aplicado_centavos = excluded.aplicado_centavos,
+       aplicado_em = excluded.aplicado_em, vencimento = excluded.vencimento,
+       -- Sem valor nenhum desta vez, continua o último, com o dia dele. Se nunca houve um, vale o dia desta leitura.
+       dia = CASE WHEN ${semValor} AND COALESCE(liquido_centavos, bruto_centavos) IS NOT NULL THEN dia ELSE excluded.dia END,
+       bruto_centavos = CASE WHEN ${semValor} THEN bruto_centavos ELSE excluded.bruto_centavos END,
+       liquido_centavos = CASE WHEN ${semValor} THEN liquido_centavos ELSE excluded.liquido_centavos END`,
+    [p.id, conexaoId, p.contaId, p.classe, p.subtipo, p.situacao, p.nome, p.liquido, p.bruto, p.aplicado, p.aplicadoEm, p.vencimento, dia]);
+}
+
+/** O que acabou fica guardado com valor zero, para a escolha da pessoa continuar valendo se voltar. */
+async function lerPosicoes(banco: Banco): Promise<PosicaoDoBanco[]> {
+  const lidas = await banco.getAllAsync<Omit<PosicaoDoBanco, 'contar'> & { contar: number | null }>(
+    `SELECT id, conexao_id AS conexaoId, conta_id AS contaId, classe, subtipo, situacao, nome, liquido_centavos AS liquido,
+       bruto_centavos AS bruto, aplicado_centavos AS aplicado, aplicado_em AS aplicadoEm, vencimento, dia, contar
+     FROM posicoes_do_banco WHERE liquido_centavos IS NOT 0 ORDER BY COALESCE(liquido_centavos, bruto_centavos, 0) DESC, id`, []);
+  return lidas.map((p) => ({ ...p, contar: sim(p.contar) }));
+}
 
 export class Repositorio {
   private fila: Promise<unknown> = Promise.resolve();
@@ -904,14 +954,15 @@ export class Repositorio {
 
   async investimentos(): Promise<Investimento[]> {
     const [investimentos, registros] = await Promise.all([
-      this.banco.getAllAsync<Omit<Investimento, 'registros'>>(
-        'SELECT id, nome, instituicao, tipo, vencimento FROM investimentos ORDER BY id', []),
+      this.banco.getAllAsync<Omit<Investimento, 'registros' | 'noBanco'> & { noBanco: number | null }>(
+        'SELECT id, nome, instituicao, tipo, vencimento, no_banco AS noBanco FROM investimentos ORDER BY id', []),
       this.banco.getAllAsync<LinhaDeRegistro>(
         `SELECT id, investimento_id AS investimentoId, tipo, data, valor_centavos AS valor, total
          FROM registros_de_investimento ORDER BY data, id`, []),
     ]);
     return investimentos.map((i) => ({
       ...i,
+      noBanco: sim(i.noBanco),
       registros: registros.filter((r) => r.investimentoId === i.id)
         .map(({ id, tipo, data, valor, total }) => ({ id, tipo, data, valor, total: total === 1 })),
     }));
@@ -1019,17 +1070,32 @@ export class Repositorio {
   }
 
   conexoes(): Promise<Conexao[]> {
-    return this.banco.getAllAsync('SELECT id, item_id AS itemId, instituicao FROM pluggy_conexoes ORDER BY id', []);
+    return this.banco.getAllAsync(
+      `SELECT id, item_id AS itemId, instituicao, investimentos_lidos_em AS investimentosLidosEm, investimentos_de AS investimentosDe
+       FROM pluggy_conexoes ORDER BY id`, []);
+  }
+
+  /** O mesmo banco, autorizado de novo com outro código. O que já veio fica à vista até a primeira leitura com o novo. */
+  trocarConexao(id: number, itemId: string): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync('DELETE FROM preferencias WHERE chave = ?', [BUSCA_DO_BANCO]);
+      await banco.runAsync('UPDATE pluggy_conexoes SET item_id = ?, investimentos_lidos_em = NULL WHERE id = ?', [itemId, id]);
+    });
   }
 
   criarConexao(itemId: string, instituicao: string): Promise<void> {
     return this.escrever(async (banco) => {
+      await banco.runAsync('DELETE FROM preferencias WHERE chave = ?', [BUSCA_DO_BANCO]);
       await banco.runAsync('INSERT INTO pluggy_conexoes (item_id, instituicao) VALUES (?, ?) ON CONFLICT (item_id) DO NOTHING', [itemId, instituicao]);
     });
   }
 
   removerConexao(id: number): Promise<void> {
     return this.escrever(async (banco) => {
+      // O cadastro dado como "o mesmo" podia ser deste banco, a não ser que ele nunca tenha mostrado nada e ainda haja outro.
+      await banco.runAsync(
+        `UPDATE investimentos SET no_banco = NULL WHERE no_banco = 1 AND (EXISTS (SELECT 1 FROM posicoes_do_banco WHERE conexao_id = ?)
+           OR NOT EXISTS (SELECT 1 FROM pluggy_conexoes WHERE id <> ?))`, [id, id]);
       await banco.runAsync('DELETE FROM pluggy_conexoes WHERE id = ?', [id]);
       await this.descartarNovas(banco);
     });
@@ -1037,8 +1103,83 @@ export class Repositorio {
 
   desligarPluggy(): Promise<void> {
     return this.escrever(async (banco) => {
-      await banco.execAsync('DELETE FROM pluggy_chaves; DELETE FROM pluggy_conexoes;');
+      await banco.execAsync(`DELETE FROM pluggy_chaves; DELETE FROM pluggy_conexoes;
+        UPDATE investimentos SET no_banco = NULL WHERE no_banco = 1;`);
       await this.descartarNovas(banco);
+    });
+  }
+
+  // Investimentos que vêm do banco
+
+  posicoes(): Promise<PosicaoDoBanco[]> {
+    return lerPosicoes(this.banco);
+  }
+
+  /**
+   * `investimentos` é a lista inteira do banco, e `reservas`, o saldo reservado de cada conta que o informou. O que falta na
+   * lista não foi resgatado: só deixa de se atualizar, e `porQueFicaFora` decide.
+   */
+  receberPosicoes({ id: conexaoId, itemId }: Pick<Conexao, 'id' | 'itemId'>,
+    { investimentos, reservas, lidosEm, investimentosDe, dadosDe }: PosicoesRecebidas): Promise<void> {
+    return this.escrever(async (banco) => {
+      // Durante a busca, o banco pode ter sido trocado ou tirado, e o próximo adicionado pode herdar o número dele.
+      const conexao = await banco.getFirstAsync<{ lidosEm: string | null }>(
+        'SELECT investimentos_lidos_em AS lidosEm FROM pluggy_conexoes WHERE id = ? AND item_id = ?', [conexaoId, itemId]);
+      if (!conexao) return;
+      const antes = await banco.getAllAsync<{ id: string; contaId: string | null; dia: Dia; liquido: Centavos | null }>(
+        'SELECT id, conta_id AS contaId, dia, liquido_centavos AS liquido FROM posicoes_do_banco WHERE conexao_id = ?', [conexaoId]);
+      const todas = [...investimentos, ...reservas.flatMap((r) => r.reservas)];
+      const vindas = todas.filter((p) => !p.encerrada);
+      const dias = new Map(investimentos.map((p) => [p.id, diaDoValor(p, investimentos, investimentosDe, dadosDe)]));
+      for (const p of vindas) await gravarPosicao(banco, conexaoId, p, dias.get(p.id) ?? dadosDe);
+
+      const ficam = new Set(vindas.map((p) => p.id));
+      const encerradas = new Set(todas.filter((p) => p.encerrada).map((p) => p.id));
+      const contas = new Set(reservas.map((r) => r.contaId));
+      const ultimoDia = [investimentosDe, ...dias.values()].reduce((maior, dia) => (dia && (!maior || dia > maior) ? dia : maior), null);
+      // Com o código novo do banco, as aplicações que vieram com o antigo saem de uma vez.
+      const trocou = conexao.lidosEm === null && investimentos.length > 0;
+      const some = ({ contaId, dia }: { contaId: string | null; dia: Dia }) => (contaId
+        ? contas.has(contaId) || diasEntre(dia, dadosDe) > DIAS_ATE_ESQUECER
+        : trocou || (investimentos.length > 0 && ultimoDia !== null && diasEntre(dia, ultimoDia) > DIAS_ATE_ESQUECER));
+      for (const antiga of antes) {
+        if (ficam.has(antiga.id)) continue;
+        if (encerradas.has(antiga.id)) {
+          await banco.runAsync('UPDATE posicoes_do_banco SET liquido_centavos = 0, bruto_centavos = NULL, dia = ? WHERE id = ?', [dadosDe, antiga.id]);
+        } else if (some(antiga)) {
+          await banco.runAsync('DELETE FROM posicoes_do_banco WHERE id = ?', [antiga.id]);
+        }
+      }
+
+      // Um banco que passou a mostrar investimentos pode ter algum que a pessoa disse não estar em nenhum.
+      const tem = (lista: { contaId: string | null }[]) => lista.some((p) => p.contaId === null);
+      if (tem(vindas) ? !tem(antes) : vindas.length > 0 && antes.length === 0) {
+        await banco.runAsync('UPDATE investimentos SET no_banco = NULL WHERE no_banco = 0', []);
+      }
+      // Lista vazia no lugar de uma que tinha algo pode ser falta de autorização: nada envelhece, e a próxima busca lê de novo.
+      if (investimentos.length === 0 && antes.some((a) => a.contaId === null && a.liquido !== 0)) return;
+      await banco.runAsync('UPDATE pluggy_conexoes SET investimentos_lidos_em = ?, investimentos_de = ? WHERE id = ?', [lidosEm, investimentosDe, conexaoId]);
+
+      // Quem mandou somar uma aplicação que parecia parada não quer dizer que ela conte para sempre: quando o banco volta a
+      // atualizá-la, o app volta a decidir.
+      const deste = (await lerPosicoes(banco)).filter((p) => p.conexaoId === conexaoId);
+      const andou = (p: PosicaoDoBanco) => antes.some((a) => a.id === p.id && a.dia < p.dia);
+      for (const p of deste.filter((d) => d.contar && andou(d) && porQueFicaFora(d, deste, investimentosDe) === null)) {
+        await banco.runAsync('UPDATE posicoes_do_banco SET contar = NULL WHERE id = ?', [p.id]);
+      }
+    });
+  }
+
+  /** Null devolve a decisão ao app. */
+  contarPosicao(id: string, contar: boolean | null): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync('UPDATE posicoes_do_banco SET contar = ? WHERE id = ?', [contar === null ? null : Number(contar), id]);
+    });
+  }
+
+  dizerSeEstaNoBanco(investimentoId: number, noBanco: boolean): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync('UPDATE investimentos SET no_banco = ? WHERE id = ?', [Number(noBanco), investimentoId]);
     });
   }
 

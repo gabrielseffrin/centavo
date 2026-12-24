@@ -873,6 +873,7 @@ describe('a busca', () => {
   const item = (lastUpdatedAt: string, resto = {}) => ({ status: 200, dados: { status: 'UPDATED', executionStatus: 'SUCCESS', lastUpdatedAt, ...resto } });
   const contas = { status: 200, dados: { results: [{ id: 'conta-1', type: 'CREDIT', name: 'Cartão', number: '1234' }] } };
   const TRANSACOES = '/v2/transactions?accountId=conta-1&dateFrom=2026-11-29';
+  const INVESTIMENTOS = '/v2/investments?itemId=item-1';
   const caminhos = (espiao: ReturnType<typeof ligarInternet>) => espiao.mock.calls.map(([e]) => e.replace('https://api.pluggy.ai', ''));
 
   beforeEach(async () => {
@@ -881,10 +882,10 @@ describe('a busca', () => {
   });
 
   it('traz as compras, espera uma hora, e depois só baixa de novo se o banco mandou algo', async () => {
-    const respostas: Record<string, Resposta> = { [ITEM]: item('2026-12-23T08:00:00.000Z'), [CONTAS]: contas, [TRANSACOES]: pagina([naPluggy()]) };
+    const respostas: Record<string, Resposta> = { [ITEM]: item('2026-12-23T08:00:00.000Z'), [CONTAS]: contas, [TRANSACOES]: pagina([naPluggy()]), [INVESTIMENTOS]: pagina([]) };
     let espiao = ligarInternet(respostas);
     await buscarCompras(repo);
-    expect(caminhos(espiao)).toEqual(['/auth', ITEM, CONTAS, TRANSACOES]);
+    expect(caminhos(espiao)).toEqual(['/auth', ITEM, CONTAS, TRANSACOES, INVESTIMENTOS]);
     expect(await novas()).toMatchObject([{ dia: '2026-12-20', valor: 1250, meioId: cartao }]);
     expect(await ultimaBusca(repo)).toMatchObject({ problemas: [] });
 
@@ -898,15 +899,15 @@ describe('a busca', () => {
 
     espiao.mockClear();
     await buscarCompras(repo, true);
-    expect(caminhos(espiao)).toEqual(['/auth', ITEM, CONTAS, TRANSACOES]);
+    expect(caminhos(espiao)).toEqual(['/auth', ITEM, CONTAS, TRANSACOES, INVESTIMENTOS]);
 
     vi.setSystemTime(new Date('2027-05-10T12:00:00'));
     espiao = ligarInternet({ ...respostas, [ITEM]: item('2027-05-10T08:00:00.000Z') });
     await buscarCompras(repo);
     // Relê 90 dias antes da última leitura, e não só de agora: nada do meio do caminho se perde.
-    expect(caminhos(espiao).at(-1)).toBe(TRANSACOES);
+    expect(caminhos(espiao).at(-2)).toBe(TRANSACOES);
     await buscarCompras(repo, true);
-    expect(caminhos(espiao).at(-1)).toBe('/v2/transactions?accountId=conta-1&dateFrom=2027-02-07');
+    expect(caminhos(espiao).at(-2)).toBe('/v2/transactions?accountId=conta-1&dateFrom=2027-02-07');
   });
 
   it('sem autorização, a lista vazia não apaga o que falta conferir', async () => {
@@ -1048,9 +1049,9 @@ describe('a busca', () => {
     expect(await situacao(parte('2026-12-23T08:00:00.000Z', true))).toBe('parcial');
   });
 
-  it('sem nenhuma conta escolhida, nem fala com a Pluggy', async () => {
+  it('sem nenhum banco, nem fala com a Pluggy', async () => {
     const espiao = ligarInternet({});
-    await repo.soltarConta('conta-1');
+    await repo.removerConexao(1);
     await buscarCompras(repo, true);
     expect(espiao).not.toHaveBeenCalled();
   });
