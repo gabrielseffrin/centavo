@@ -3,16 +3,19 @@ import { useEffect, useMemo, useState } from 'react';
 import { Linking, View } from 'react-native';
 import { rascunhoDaPluggy } from '@/dados/rascunho';
 import { ehCartao, type Conexao, type ContaLigada, type Meio } from '@/dados/repositorio';
-import { competenciaDoDia, diaCompleto, diaDeDate, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
+import { chaveDoNome, mesmoNome } from '@/dominio/comprasDoBanco';
+import { competenciaDoDia, diaCompleto, diaCurto, diaDeDate, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { somarDias } from '@/dominio/periodo';
+import type { PosicaoDoBanco } from '@/dominio/posicoes';
 import { abrirSessao, Pluggy, type ContaNoBanco, type SituacaoDaConexao } from '@/pluggy/api';
-import { buscarCompras, SITUACOES } from '@/pluggy/busca';
+import { buscarCompras, DOS_INVESTIMENTOS, SITUACOES } from '@/pluggy/busca';
 import { MODO_DE_TESTE } from '@/seguranca/modoDeTeste';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, escolherEntre, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Campo, CampoDeSenha, Cartela, Escolha, Icone, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
+import { comMaiuscula } from '@/ui/investimentos';
 import { espaco } from '@/ui/tema';
 
 const SITE = 'https://passport.pluggy.ai/acesso-api';
@@ -24,17 +27,17 @@ export default function ConexaoComOBanco() {
   // A Client Secret não vem para a tela.
   const carregado = useConsulta(async (r) => {
     const chaves = await r.chavesDaPluggy();
-    const [conexoes, ligadas, meios] = await Promise.all([r.conexoes(), r.contasLigadas(), r.meios()]);
-    return { desde: chaves?.guardadasEm, clientId: chaves?.clientId, conexoes, ligadas, meios };
+    const [conexoes, ligadas, meios, posicoes] = await Promise.all([r.conexoes(), r.contasLigadas(), r.meios(), r.posicoes()]);
+    return { desde: chaves?.guardadasEm, clientId: chaves?.clientId, conexoes, ligadas, meios, posicoes };
   });
   const [trocando, setTrocando] = useState(false);
   // Voltar no meio da troca desiste dela, sem deixar para trás um Client ID que não é o guardado.
   usePreventRemove(trocando, () => { rascunhoDaPluggy.descartar(); setTrocando(false); });
   if (MODO_DE_TESTE) return <Tela><Texto>Só funciona no app instalado. O Expo Go não tem a criptografia que guarda as chaves.</Texto></Tela>;
   if (!carregado) return null;
-  const { desde, clientId, conexoes, ligadas, meios } = carregado;
+  const { desde, clientId, conexoes, ligadas, meios, posicoes } = carregado;
   if (!desde || trocando) return <PedirChaves atual={clientId} sobraram={!desde && conexoes.length > 0} aoGuardar={() => setTrocando(false)} />;
-  return <Conectado desde={diaCompleto(desde)} conexoes={conexoes} ligadas={ligadas} meios={meios} aoTrocar={() => setTrocando(true)} />;
+  return <Conectado desde={diaCompleto(desde)} conexoes={conexoes} ligadas={ligadas} meios={meios} posicoes={posicoes} aoTrocar={() => setTrocando(true)} />;
 }
 
 /**
@@ -81,8 +84,8 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
       {!atual ? (
         <>
           <Texto>
-            A Pluggy lê seus bancos pelo Open Finance, e o Centavo mostra as compras novas para você conferir. Nada entra nos lançamentos
-            sozinho. É opcional: sem ela, o app funciona inteiro.
+            A Pluggy lê seus bancos pelo Open Finance, e o Centavo mostra as compras novas para você conferir e o que você tem investido.
+            Nada entra nos lançamentos sozinho. É opcional: sem ela, o app funciona inteiro.
           </Texto>
           <Secao titulo="Antes de ligar">
             <Texto tipo="nota" cor="suave">Seus dados do banco passam pelos servidores da Pluggy. O Centavo só lê, e nunca pede a senha do banco.</Texto>
@@ -111,15 +114,15 @@ function Desligar() {
   const repo = useRepositorio();
   async function desligar() {
     if (await confirmar('Desligar a conexão?',
-      'As chaves, os bancos e as compras que faltam conferir saem deste aparelho. O que já foi lançado fica. No site da Pluggy, o acesso continua até você desligar lá.', 'Desligar')) {
+      'As chaves, os bancos, os investimentos que eles mostravam e as compras que faltam conferir saem deste aparelho. O que já foi lançado e o que você cadastrou à mão ficam. No site da Pluggy, o acesso continua até você desligar lá.', 'Desligar')) {
       await gravar(() => repo.desligarPluggy());
     }
   }
   return <Linha icone="trash-outline" titulo="Desligar a conexão" detalhe="Apaga as chaves e os bancos deste aparelho." aoTocar={desligar} />;
 }
 
-function Conectado({ desde, conexoes, ligadas, meios, aoTrocar }: {
-  desde: string; conexoes: Conexao[]; ligadas: ContaLigada[]; meios: Meio[]; aoTrocar: () => void;
+function Conectado({ desde, conexoes, ligadas, meios, posicoes, aoTrocar }: {
+  desde: string; conexoes: Conexao[]; ligadas: ContaLigada[]; meios: Meio[]; posicoes: PosicaoDoBanco[]; aoTrocar: () => void;
 }) {
   const repo = useRepositorio();
   const pluggy = useMemo(() => new Pluggy(() => repo.chavesDaPluggy()), [repo]);
@@ -140,8 +143,19 @@ function Conectado({ desde, conexoes, ligadas, meios, aoTrocar }: {
     setOcupado(true);
     try {
       await pluggy.conexao(codigo);
-      await repo.criarConexao(codigo, nome.trim());
-      mudar({});
+      // Quem autoriza o banco de novo recebe outro código. Com os dois na lista, os investimentos somariam em dobro.
+      const antiga = conexoes.find((c) => chaveDoNome(c.instituicao) === chaveDoNome(nome)) ?? conexoes.find((c) => mesmoNome(c.instituicao, nome));
+      const resposta = antiga && await escolherEntre(`Já existe ${antiga.instituicao} aqui`,
+        'É o mesmo banco, autorizado de novo? Então este código entra no lugar do antigo.', ['São dois', 'É o mesmo']);
+      if (resposta === 'São dois' && chaveDoNome(antiga!.instituicao) === chaveDoNome(nome)) {
+        // Com nomes iguais, não haveria como dizer depois qual dos dois foi autorizado de novo.
+        setErro('Dê outro nome a este banco, para não confundir com o que já está na lista.');
+      } else if (resposta !== null) {
+        await (antiga && resposta === 'É o mesmo' ? repo.trocarConexao(antiga.id, codigo) : repo.criarConexao(codigo, nome.trim()));
+        // Sem esperar: o que falhar aparece na aba Investimentos.
+        buscarCompras(repo, true).catch(() => {});
+        mudar({});
+      }
     } catch (e) {
       setErro(mensagemDe(e));
     }
@@ -152,7 +166,9 @@ function Conectado({ desde, conexoes, ligadas, meios, aoTrocar }: {
     <Tela>
       {ligadas.length > 0 ? <Botao titulo="Ver as compras do banco" aoTocar={() => router.push('/banco')} />
         : conexoes.length > 0 ? <Texto>Toque em cada conta e escolha onde ela entra no Centavo.</Texto> : null}
-      {conexoes.map((conexao) => <Banco key={conexao.id} conexao={conexao} pluggy={pluggy} ligadas={ligadas} meios={meios} />)}
+      {conexoes.map((conexao) => (
+        <Banco key={conexao.id} conexao={conexao} pluggy={pluggy} ligadas={ligadas} meios={meios} posicoes={posicoes.filter((p) => p.conexaoId === conexao.id)} />
+      ))}
       <Secao titulo="Adicionar um banco">
         <Texto tipo="nota" cor="suave">No site, em Acesso via API, marque o banco e copie o código da conexão (item ID).</Texto>
         <Campo rotulo="Nome do banco" value={nome} onChangeText={(texto) => mudar({ itemId, nome: texto })} maxLength={40} editable={!ocupado} />
@@ -179,7 +195,9 @@ const TIPOS: Record<ContaNoBanco['tipo'], { icone: string; nome: string }> = {
 };
 const dia = (data: Date | null) => (data ? diaCompleto(diaDeDate(data)) : null);
 
-function Banco({ conexao, pluggy, ligadas, meios }: { conexao: Conexao; pluggy: Pluggy; ligadas: ContaLigada[]; meios: Meio[] }) {
+function Banco({ conexao, pluggy, ligadas, meios, posicoes }: {
+  conexao: Conexao; pluggy: Pluggy; ligadas: ContaLigada[]; meios: Meio[]; posicoes: PosicaoDoBanco[];
+}) {
   const repo = useRepositorio();
   const [lido, setLido] = useState<{ banco: SituacaoDaConexao; contas: ContaNoBanco[] } | { erro: string }>();
   const [vez, setVez] = useState(0);
@@ -193,7 +211,8 @@ function Banco({ conexao, pluggy, ligadas, meios }: { conexao: Conexao; pluggy: 
   }, [conexao.itemId, pluggy, vez]);
 
   async function remover() {
-    if (await confirmar(`Tirar ${conexao.instituicao}?`, 'O banco sai só do Centavo. No site da Pluggy, a autorização continua.', 'Tirar')) {
+    if (await confirmar(`Tirar ${conexao.instituicao}?`,
+      'O banco sai só do Centavo, e os investimentos que ele mostrava saem da aba. O que você cadastrou à mão fica. No site da Pluggy, a autorização continua.', 'Tirar')) {
       await repo.removerConexao(conexao.id);
     }
   }
@@ -206,6 +225,10 @@ function Banco({ conexao, pluggy, ligadas, meios }: { conexao: Conexao; pluggy: 
       await gravar(() => repo.soltarConta(contaId));
     }
   }
+
+  // Só a primeira frase: a aba Investimentos mostra a explicação inteira.
+  const aviso = lido && 'banco' in lido && lido.banco.investimentos.aviso;
+  const semInvestimentos = aviso ? comMaiuscula(DOS_INVESTIMENTOS[aviso].split('.')[0]!) : 'O banco não mandou nenhum';
 
   return (
     <Secao titulo={conexao.instituicao} acao={<BotaoDeIcone nome="trash-outline" rotulo={`Tirar ${conexao.instituicao}`} aoTocar={remover} />}>
@@ -231,6 +254,11 @@ function Banco({ conexao, pluggy, ligadas, meios }: { conexao: Conexao; pluggy: 
                 detalhe={`Entrava em ${meios.find((m) => m.id === meioId)?.nome}. Toque para parar de trazer`} aoTocar={() => void soltar(contaId)} />
             ))}
             {lido.contas.length === 0 ? <Linha titulo="Nenhuma conta liberada" /> : null}
+            {conexao.investimentosLidosEm || aviso || posicoes.length > 0 ? (
+              <Linha icone="trending-up-outline" titulo="Investimentos" direita={<Icone nome="chevron-forward" />} aoTocar={() => router.dismissTo('/investimentos')}
+                detalhe={posicoes.length > 0 ? `${posicoes.length} na aba Investimentos, com valores de ${diaCurto(posicoes.map((p) => p.dia).sort().at(-1)!)}`
+                  : semInvestimentos} />
+            ) : null}
           </>
         )}
         {lido && ('erro' in lido || lido.banco.situacao === 'atualizando') ? (
