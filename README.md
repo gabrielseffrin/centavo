@@ -1,6 +1,6 @@
 # Centavo
 
-Controle financeiro pessoal para Android. Os dados ficam cifrados no aparelho: não há servidor, conta nem analytics, e a versão de uso diário é gerada sem permissão de internet.
+Controle financeiro pessoal para Android. Os dados ficam cifrados no aparelho: não há servidor, conta nem analytics, e o Android barra qualquer endereço fora de uma lista curta.
 
 ## Rodar
 
@@ -16,7 +16,7 @@ Precisa do Node 24 (`.nvmrc`).
 | `npm test` | Roda os testes. Cofre e backup usam o programa `sqlcipher` (`sudo apt install sqlcipher`, ou `SQLCIPHER_BIN`); sem ele, são pulados. |
 | `npm run tipos` | Confere os tipos do app e dos testes. |
 
-As três versões têm identificadores diferentes e não compartilham dados. A de desenvolvimento tem rede para falar com o Metro, e a de teste, para se atualizar. A de uso diário não tem.
+As três versões têm identificadores diferentes e não compartilham dados. A de uso diário só alcança `api.pluggy.ai`. A de teste também alcança `u.expo.dev` e `assets.eascdn.net`, para se atualizar. A de desenvolvimento não tem essa trava, porque fala com o Metro.
 
 ## Proteção dos dados
 

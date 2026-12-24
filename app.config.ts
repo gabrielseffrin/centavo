@@ -1,9 +1,9 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
-// A versão de uso diário é o padrão e não tem acesso à rede. As outras duas precisam ser pedidas:
+// A versão de uso diário é o padrão e só alcança a Pluggy, que é opcional. As outras duas precisam ser pedidas:
 // APP_VARIANT=dev usa a rede para falar com o Metro;
-// APP_VARIANT=teste é igual à de uso diário, mas separada dela e dos dados reais, e usa a rede só
-// para baixar as próprias atualizações da Expo.
+// APP_VARIANT=teste é igual à de uso diário, mas separada dela e dos dados reais, e também alcança a
+// Expo, para baixar as próprias atualizações.
 const desenvolvimento = process.env.APP_VARIANT === 'dev';
 const teste = process.env.APP_VARIANT === 'teste';
 const sufixo = desenvolvimento || teste ? process.env.APP_VARIANT : null;
@@ -11,10 +11,11 @@ const projeto = '38f6010b-407a-4c28-a8d5-3ff5ab1529a6';
 
 // Já não é pedido (recordAudioAndroid: false, abaixo); o bloqueio garante que nenhum pacote o traga de volta.
 const NUNCA_USADAS = ['android.permission.RECORD_AUDIO'];
-const REDE = ['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE'];
+const ENDERECOS = ['api.pluggy.ai', ...(teste ? ['u.expo.dev', 'assets.eascdn.net'] : [])];
 const PERMISSOES_BLOQUEADAS = [
   ...NUNCA_USADAS,
-  ...(teste ? [] : REDE),
+  // Só o atualizador consulta o estado da rede.
+  ...(teste ? [] : ['android.permission.ACCESS_NETWORK_STATE']),
   'android.permission.ACCESS_WIFI_STATE',
   'android.permission.READ_EXTERNAL_STORAGE',
   'android.permission.WRITE_EXTERNAL_STORAGE',
@@ -55,6 +56,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ['expo-camera', { recordAudioAndroid: false, barcodeScannerEnabled: false }],
     './plugins/sem-telemetria',
     ...(teste ? [] : ['./plugins/sem-atualizador']),
+    ...(desenvolvimento ? [] : [['./plugins/internet-fechada', { enderecos: ENDERECOS }] as [string, unknown]]),
     'expo-sharing',
     '@react-native-community/datetimepicker',
   ],
