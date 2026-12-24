@@ -400,6 +400,15 @@ describe('ler de novo não traz de volta o que já foi tratado', () => {
     expect((await novas()).map((c) => c.duvida)).toEqual([null, null]);
   });
 
+  it('o cartão perdido foi trocado, e as parcelas que faltam vieram no novo: pergunta', async () => {
+    const [um, ...outras] = parceladas(3, { valor: 3333 });
+    await receber([{ ...um!, valor: 3334 }, ...outras]);
+    await lancarTodas();
+    await repo.ligarConta({ contaId: 'conta-2', conexaoId: 1, meioId: outroCartao, desde: '2026-12-28' });
+    await receber(outras.map((t) => ({ ...t, id: `${t.id}-n` })), 'conta-2', '2026-12-26');
+    expect(await novas()).toMatchObject([{ valor: 9999, duvida: 'Parece a mesma que o banco também mostrou em Cartão. Se for, deixe de fora.' }]);
+  });
+
   it('apagar um lançamento antigo põe a compra entre as deixadas de fora há pouco', async () => {
     await receber([compra()]);
     await lancarTodas();

@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { HeaderHeightContext, NavigationContext } from 'expo-router/react-navigation';
 import { use, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import {
-  ActivityIndicator, BackHandler, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
+  ActivityIndicator, BackHandler, FlatList, Keyboard, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View,
   type HostInstance, type LayoutChangeEvent, type ScrollViewInstance, type StyleProp, type TextInputProps, type TextProps, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -102,6 +102,28 @@ export function Tela({ children, topo = false, rodape }: { children: ReactNode; 
         {ativo ? <TecladoDeValor aoTeclar={ativo.aoTeclar} margem={margens.bottom} /> : null}
       </KeyboardAvoidingView>
     </ControleDoTeclado>
+  );
+}
+
+/** `junto` é a continuação do bloco de cima. */
+export type Bloco = { chave: string; junto?: boolean; montar: () => ReactNode };
+
+/**
+ * A Tela para o que pode ter centenas de linhas: monta só os blocos perto da vista, e o app continua respondendo aos toques.
+ * Não serve para campos: o bloco que sai de perto da vista perde o que guardava.
+ */
+export function TelaDeBlocos({ antes, blocos, depois, rodape }: { antes: ReactNode; blocos: Bloco[]; depois: ReactNode; rodape?: ReactNode }) {
+  const cores = useCores();
+  const margens = useSafeAreaInsets();
+  return (
+    <View style={{ flex: 1, backgroundColor: cores.fundo }}>
+      <FlatList data={blocos} keyExtractor={(b) => b.chave} initialNumToRender={6} maxToRenderPerBatch={4} windowSize={7}
+        contentContainerStyle={{ padding: espaco.m, paddingBottom: rodape ? espaco.m : espaco.xg + margens.bottom }}
+        ListHeaderComponent={<View style={{ gap: espaco.g }}>{antes}</View>}
+        renderItem={({ item }) => <View style={{ paddingTop: item.junto ? espaco.p : espaco.g }}>{item.montar()}</View>}
+        ListFooterComponent={<View style={{ gap: espaco.g, paddingTop: espaco.g }}>{depois}</View>} />
+      {rodape ? <View style={{ padding: espaco.m, paddingBottom: espaco.m + margens.bottom }}>{rodape}</View> : null}
+    </View>
   );
 }
 

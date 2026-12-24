@@ -1,5 +1,5 @@
 import type { CompraDoBanco, DadosDoLancamento, Repositorio } from '@/dados/repositorio';
-import { chaveDoNome, mesmaNoBanco, nomeDaLoja, parecidos, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
+import { chaveDoNome, mesmaNoBanco, nomeDaLoja, parecidos, vizinhas, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
 import { formatarReais } from '@/dominio/dinheiro';
 import { somarDias } from '@/dominio/periodo';
 import { categoriaDoRamo } from '@/dominio/ramo';
@@ -28,26 +28,37 @@ function duvidaDaMesma({ outra, versao }: { outra: CompraDoBanco; versao: boolea
   return `Parece a mesma que ${quem} ${como}. Se for, deixe de fora.`;
 }
 
+/** Limpar um nome custa caro no celular, e as lojas se repetem. */
+function umaVezPorNome<T>(calcular: (nome: string) => T): (nome: string) => T {
+  const prontos = new Map<string, T>();
+  return (nome) => {
+    if (!prontos.has(nome)) prontos.set(nome, calcular(nome));
+    return prontos.get(nome)!;
+  };
+}
+
 /** As compras do banco, com o que o app sugere para cada uma. Nada aqui é gravado. */
 export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLancar[]> {
   const [compras, nomes, categorias, meios] = await Promise.all([repo.comprasDoBanco(), repo.nomesDados(), repo.categorias(), repo.meios()]);
-  const conhecidas = new Map([...nomes].reverse().map((n) => [`${n.tipo} ${chaveDoNome(n.doBanco)}`, n]));
+  const [chave, loja] = [umaVezPorNome(chaveDoNome), umaVezPorNome(nomeDaLoja)];
+  const conhecidas = new Map([...nomes].reverse().map((n) => [`${n.tipo} ${chave(n.doBanco)}`, n]));
+  const pertoDe = vizinhas(compras);
   const primeiro = compras.filter((c) => c.situacao === 'nova').at(-1)?.dia;
   const livres = primeiro ? await repo.lancamentosLivres(somarDias(primeiro, -60)) : [];
 
   return Promise.all(compras.map(async (compra) => {
-    const conhecida = conhecidas.get(`${compra.tipo} ${chaveDoNome(compra.descricao)}`);
+    const conhecida = conhecidas.get(`${compra.tipo} ${chave(compra.descricao)}`);
     const sugerida = compra.tipo === 'receita' ? 'Estorno' : categoriaDoRamo(compra.ramo);
     const dados: DadosDoLancamento = {
       tipo: compra.tipo, valor: compra.motivo === 'moeda' ? 0 : compra.valor, data: compra.dia, meioId: compra.meioId, parcelas: compra.parcelas, ajusteFatura: 0,
-      descricao: conhecida?.descricao ?? nomeDaLoja(compra.descricao),
+      descricao: conhecida?.descricao ?? loja(compra.descricao),
       categoriaId: conhecida?.categoriaId ?? categorias.find((c) => c.tipo === compra.tipo && c.nome === sugerida)?.id ?? null,
     };
     if (compra.situacao !== 'nova') {
       const mudou = compra.motivo === 'valor' && compra.valorLancado !== null;
       return { ...compra, dados, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, parecidos: [] };
     }
-    const mesma = mesmaNoBanco(compra, compras);
+    const mesma = mesmaNoBanco(compra, pertoDe(compra));
     const daVersao = mesma?.versao && mesma.outra.lancamentoId ? await repo.lancamento(mesma.outra.lancamentoId) : null;
     const iguais = parecidos(compra, livres);
     if (daVersao && !iguais.some((l) => l.id === daVersao.id)) iguais.unshift(daVersao);

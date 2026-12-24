@@ -2,6 +2,7 @@ import { competenciaDoDia, diaNoMes, diasEntre, somarMeses, type Dia } from './d
 import type { Centavos } from './dinheiro';
 import { comoNome } from './nota/loja';
 import { semAcento } from './nota/palavras';
+import { somarDias } from './periodo';
 
 /** Ficou de fora sozinha: não é gasto, é dinheiro que só mudou de lugar. */
 export type MotivoDeFora = 'fatura' | 'guardado' | 'transferencia';
@@ -120,15 +121,23 @@ function juntar(grupo: Transacao[]): CompraLida {
 /** O banco não diz quais parcelas são da mesma compra: quem diz é o valor, o total de parcelas e o dia da compra. */
 export function agrupar(transacoes: Transacao[]): CompraLida[] {
   const grupos: Transacao[][] = [];
+  // Só pode ser da mesma compra o que tem estes iguais. Procurar em todos os grupos pesa com um ano de compras.
+  const porChave = new Map<string, Transacao[][]>();
   // As que não dizem o dia da compra procuram, por último, um grupo já formado. Da mais antiga para a mais nova, ou a
   // mensalidade de outubro tomaria o lugar da de setembro.
   const emOrdem = [...transacoes].sort((a, b) =>
     Number(!a.compradaEm) - Number(!b.compradaEm) || a.parcela - b.parcela || diasEntre(b.data, a.data));
   for (const t of emOrdem) {
     const longe = (g: Transacao[]) => distancia(diaCalculado(g[0]!), diaCalculado(t));
-    const servem = grupos.filter((g) => ehDaCompra(t, g)).sort((a, b) => longe(a) - longe(b));
+    const chave = `${t.tipo} ${t.parcelas} ${t.parcelas > 1 ? '' : t.valor}`;
+    const candidatos = porChave.get(chave) ?? [];
+    porChave.set(chave, candidatos);
+    const servem = candidatos.filter((g) => ehDaCompra(t, g)).sort((a, b) => longe(a) - longe(b));
     const grupo = servem.find((g) => mesmoNome(g[0]!.descricao, t.descricao)) ?? servem[0];
-    if (grupo) grupo.push(t); else grupos.push([t]);
+    if (grupo) { grupo.push(t); continue; }
+    const novo = [t];
+    grupos.push(novo);
+    candidatos.push(novo);
   }
   return grupos.map(juntar);
 }
@@ -197,8 +206,9 @@ export function ligarIguais(compras: CompraGravada[], lancados: Lancado[]): Map<
 export function parecidos(compra: CompraGravada, lancados: Lancado[]): Lancado[] {
   if (compra.motivo === 'moeda') return [];
   const folga = compra.motivo === 'dia' ? FOLGA_DO_CALCULADO : 3;
+  const [de, ate] = [somarDias(compra.dia, -folga), somarDias(compra.dia, folga)];
   const igual = (l: Lancado) => mesmoValor(compra.valor, l.valor, compra.parcelas);
-  return lancados.filter((l) => l.tipo === compra.tipo && ((igual(l) && distancia(compra.dia, l.data) <= folga)
+  return lancados.filter((l) => l.data >= de && l.data <= ate && l.tipo === compra.tipo && (igual(l)
       || (l.meioId === compra.meioId && distancia(compra.dia, l.data) <= 1 && valorPerto(compra.valor, l.valor))))
     .sort((a, b) => Number(igual(b)) - Number(igual(a)) || distancia(compra.dia, a.data) - distancia(compra.dia, b.data)).slice(0, 3);
 }
@@ -217,7 +227,7 @@ function outraVersao(compra: CompraGravada, o: CompraGravada): boolean {
   if (!compra.pendente && o.situacao === 'nova') return false;
   const [pendente, cobrada] = compra.pendente ? [compra, o] : [o, compra];
   const dias = diasEntre(pendente.dia, cobrada.dia);
-  return dias >= 0 && dias <= 1 && (pendente.motivo === 'moeda' || valorPerto(cobrada.valor, pendente.valor));
+  return dias >= 0 && dias <= DIAS_DA_MESMA && (pendente.motivo === 'moeda' || valorPerto(cobrada.valor, pendente.valor));
 }
 
 /**
@@ -226,11 +236,22 @@ function outraVersao(compra: CompraGravada, o: CompraGravada): boolean {
  */
 function repetida(compra: CompraGravada, o: CompraGravada): boolean {
   const outroMeio = o.meioId !== compra.meioId;
-  if (o.contaId === compra.contaId || !mesmoValor(o.valor, compra.valor, compra.parcelas) || distancia(o.dia, compra.dia) > 1) return false;
+  if (o.contaId === compra.contaId || !mesmoValor(o.valor, compra.valor, compra.parcelas) || distancia(o.dia, compra.dia) > DIAS_DA_MESMA) return false;
   // Dois cartões de crédito em uso: o mesmo café em cada um são dois cafés. Já a mesma parcelada é de um cartão que foi
   // trocado, e o que falta pagar passou para o novo.
   if (outroMeio && o.contaLigada && o.noCredito && compra.noCredito && compra.parcelas === 1) return false;
   return o.situacao === 'lancada' || (o.situacao === 'nova' ? o.id < compra.id : !outroMeio || !o.contaLigada);
+}
+
+/** Quantos dias, para cada lado, separam no máximo duas que podem ser a mesma. */
+const DIAS_DA_MESMA = 1;
+
+/** Para `mesmaNoBanco` comparar cada compra só com as vizinhas dela: todas com todas trava o app com poucas centenas. */
+export function vizinhas<G extends CompraGravada>(todas: G[]): (compra: CompraGravada) => G[] {
+  const porDia = new Map<Dia, G[]>();
+  for (const c of todas) porDia.set(c.dia, [...(porDia.get(c.dia) ?? []), c]);
+  const dias = Array.from({ length: 2 * DIAS_DA_MESMA + 1 }, (_, i) => DIAS_DA_MESMA - i);
+  return ({ dia }) => dias.flatMap((n) => porDia.get(somarDias(dia, n)) ?? []);
 }
 
 /**
@@ -238,10 +259,11 @@ function repetida(compra: CompraGravada, o: CompraGravada): boolean {
  * a outra, quem respondesse igual às duas acabaria com a compra inteira de fora.
  */
 export function mesmaNoBanco<G extends CompraGravada>(compra: CompraGravada, todas: G[]): { outra: G; versao: boolean } | null {
-  const outras = todas.filter((o) => o.id !== compra.id && !descartada(o) && mesmaLoja(compra, o)
-    && o.respondidaCom !== compra.id && compra.respondidaCom !== o.id);
-  const versao = outras.find((o) => outraVersao(compra, o));
-  const outra = versao ?? outras.find((o) => repetida(compra, o));
+  // O nome por último: limpar os dois é, de longe, o que mais pesa.
+  const procurar = (serve: typeof repetida) => todas.find((o) => o.id !== compra.id && !descartada(o)
+    && o.respondidaCom !== compra.id && compra.respondidaCom !== o.id && serve(compra, o) && mesmaLoja(compra, o));
+  const versao = procurar(outraVersao);
+  const outra = versao ?? procurar(repetida);
   return outra ? { outra, versao: outra === versao } : null;
 }
 
