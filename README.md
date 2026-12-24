@@ -37,6 +37,7 @@ O que isso não cobre: alguém com o app já aberto na mão, quem controlar a co
 - A sobra de centavos do parcelamento vai para a primeira parcela.
 - Mudar os dias de um cartão não mexe em compras já lançadas.
 - Receita no crédito é estorno e abate a fatura.
+- Lançamentos segue o dia da compra: a parcelada aparece inteira no mês em que foi feita, e cada parcela seguinte, um mês depois da outra. O mês em que cada uma pesa está na fatura.
 
 ## Dados pessoais fora do repositório
 

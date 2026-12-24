@@ -37,6 +37,19 @@ describe('repositório', () => {
     ]);
   });
 
+  it('mostra as parcelas nos meses seguintes ao da compra', async () => {
+    const id = await repo.criarLancamento(compra({ data: '2026-11-30', parcelas: 4 }));
+    await repo.criarLancamento(compra({ data: '2026-11-15', parcelas: 2, tipo: 'receita', valor: 3000, descricao: 'Devolução' }));
+    await repo.criarLancamento(compra({ data: '2026-12-31' }));
+    const parcelas = async (mes: string) => (await repo.parcelasDoMes(mes)).map((p) => [p.descricao, p.numero, p.valor]);
+    expect(await parcelas('2026-11')).toEqual([]);
+    expect(await parcelas('2026-12')).toEqual([['Compra', 2, 2500], ['Devolução', 2, -1500]]);
+    expect(await parcelas('2027-01')).toEqual([['Compra', 3, 2500]]);
+    // Fevereiro não tem dia 30.
+    expect(await repo.parcelasDoMes('2027-02')).toMatchObject([{ lancamentoId: id, numero: 4, parcelas: 4, data: '2026-11-30', meioNome: 'Itaú', donoId: null }]);
+    expect(await parcelas('2027-03')).toEqual([]);
+  });
+
   it('salvar um lançamento lembra o meio usado e avisa as telas uma vez só', async () => {
     let avisos = 0;
     const avisando = new Repositorio(banco, () => { avisos++; });

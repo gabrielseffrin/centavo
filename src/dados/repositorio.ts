@@ -83,6 +83,7 @@ export type ItemDaFatura = {
   donoId: number | null;
   donoNome: string | null;
 };
+export type ParcelaDoMes = ItemDaFatura & { meioNome: string; categoriaNome: string | null };
 
 export type DadosDaEntradaFixa = {
   descricao: string;
@@ -600,6 +601,18 @@ export class Repositorio {
   lancamentosDoMes(competencia: Competencia): Promise<Lancamento[]> {
     return this.banco.getAllAsync<Lancamento>(
       `${SELECT_LANCAMENTO} WHERE l.data LIKE ? || '-%' ORDER BY l.data DESC, l.id DESC`, [competencia]);
+  }
+
+  /** As parcelas que, contando do dia da compra, caem neste mês. A primeira já aparece como a própria compra. */
+  parcelasDoMes(competencia: Competencia): Promise<ParcelaDoMes[]> {
+    return this.banco.getAllAsync<ParcelaDoMes>(
+      `SELECT l.id AS lancamentoId, l.descricao, l.data, ${VALOR_COM_SINAL} AS valor, p.numero, l.quantidade_parcelas AS parcelas,
+              m.nome AS meioNome, c.nome AS categoriaNome, c.icone AS categoriaIcone, l.pessoa_id AS donoId, dono.nome AS donoNome
+       ${PARCELAS_COM_MEIO}
+       LEFT JOIN categorias c ON c.id = l.categoria_id
+       LEFT JOIN pessoas dono ON dono.id = l.pessoa_id
+       WHERE p.numero > 1 AND strftime('%Y-%m', substr(l.data, 1, 7) || '-01', '+' || (p.numero - 1) || ' months') = ?
+       ORDER BY l.data DESC, l.id DESC`, [competencia]);
   }
 
   /** A última compra na mesma loja: o mesmo CNPJ, outra filial ou, por fim, o mesmo nome (o lido ou o que a pessoa deu). */
