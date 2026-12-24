@@ -1,10 +1,12 @@
 import { diasEntre, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
 import type { Centavos } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra, situacaoDaFatura, type SituacaoDaFatura } from '@/dominio/fatura';
+import { acompanhar, type Posicao } from '@/dominio/investimento';
 import { diaDoPagamento, periodoDoDia, periodoDoMes, somarDias, type Periodo, type RegraDePagamento } from '@/dominio/periodo';
+import { impostoDaPosicao, porQueFicaFora, rendimentoDaPosicao, valorDaPosicao, type MotivoDeFicarFora, type PosicaoDoBanco } from '@/dominio/posicoes';
 import {
-  ehCartao, type Cartao, type DescontoEmFolha, type EntradaFixa, type EntradaRecebida, type FinalDoCartao, type MovimentoDoPeriodo,
-  type ParteDaFatura, type Repositorio, type TotalDaCategoria,
+  ehCartao, type Cartao, type DescontoEmFolha, type EntradaFixa, type EntradaRecebida, type FinalDoCartao, type Investimento,
+  type MovimentoDoPeriodo, type ParteDaFatura, type Repositorio, type TotalDaCategoria,
 } from './repositorio';
 
 export type Fatura = {
@@ -206,4 +208,70 @@ export async function entradasAConfirmar(repo: Repositorio, hoje: Dia): Promise<
   return [...entradasDoPeriodo(recargas, recebidas, descontos, anterior),
     ...[atual, seguinte].flatMap((periodo) => entradasDoPeriodo(entradas, recebidas, descontos, periodo))]
     .filter((e) => e.lancamentoId === null && diasEntre(hoje, e.dia) <= DIAS_DE_ANTECEDENCIA);
+}
+
+/** Um investimento que a pessoa cadastrou à mão. */
+export type Cadastrado = { investimento: Investimento; posicao: Posicao };
+export type DoBanco = PosicaoDoBanco & {
+  banco: string;
+  valor: Centavos;
+  rendeu: Centavos | null;
+  /** Por que o app deixaria fora do total, mesmo que a pessoa tenha escolhido somar. */
+  fora: MotivoDeFicarFora | null;
+  conta: boolean;
+};
+export type Banco = { conexaoId: number; nome: string; total: Centavos; de: Dia; posicoes: DoBanco[] };
+export type Carteira = {
+  total: Centavos;
+  rendeu: Centavos;
+  /** Em quantas posições do total não dá para saber quanto rendeu. */
+  semRendimento: number;
+  /** O que sairia de imposto resgatando hoje, só do que entra em `rendeu`. Já está descontado do total. */
+  imposto: Centavos;
+  bancos: Banco[];
+  fora: DoBanco[];
+  /** Podem ser o que o banco mostra. Ficam fora do total até a pessoa responder. */
+  perguntas: Cadastrado[];
+  cadastrados: Cadastrado[];
+  resgatados: Cadastrado[];
+};
+
+const somarPor = <T,>(itens: T[], valor: (item: T) => Centavos) => itens.reduce((soma, item) => soma + valor(item), 0);
+
+/** O que há na aba Investimentos: o que veio do banco e o que a pessoa cadastrou, sem somar duas vezes o mesmo dinheiro. */
+export async function carteira(repo: Repositorio): Promise<Carteira> {
+  const [investimentos, posicoes, conexoes] = await Promise.all([repo.investimentos(), repo.posicoes(), repo.conexoes()]);
+  const doBanco = conexoes.flatMap(({ id, instituicao, investimentosDe }) => {
+    const dele = posicoes.filter((p) => p.conexaoId === id);
+    return dele.map((p): DoBanco => {
+      const fora = porQueFicaFora(p, dele, investimentosDe);
+      return { ...p, banco: instituicao, valor: valorDaPosicao(p), rendeu: rendimentoDaPosicao(p), fora, conta: p.contar ?? fora === null };
+    });
+  });
+  const contam = doBanco.filter((p) => p.conta);
+
+  const todos = investimentos.map((investimento) => ({ investimento, posicao: acompanhar(investimento.registros) }));
+  // No que o banco mostra, a conta à mão pode zerar com dinheiro ainda lá: só vale o "Resgatei tudo".
+  const resgatados = todos.filter(({ investimento, posicao: { passos, valor } }) =>
+    passos.length > 0 && valor === 0 && (!investimento.noBanco || passos.at(-1)!.total));
+  const temNoBanco = contam.some((p) => p.valor > 0);
+  const perguntas = todos.filter(({ investimento, posicao }) => temNoBanco && investimento.noBanco === null && posicao.valor > 0);
+  const somam = todos.filter((c) => !perguntas.includes(c) && c.investimento.noBanco !== true);
+
+  return {
+    total: somarPor(contam, (p) => p.valor) + somarPor(somam, ({ posicao }) => posicao.valor),
+    rendeu: somarPor(contam, (p) => p.rendeu ?? 0) + somarPor(somam, ({ posicao }) => posicao.rendimento),
+    semRendimento: contam.filter((p) => p.rendeu === null).length,
+    imposto: somarPor(contam.filter((p) => p.rendeu !== null), impostoDaPosicao),
+    bancos: conexoes.flatMap(({ id, instituicao }): Banco[] => {
+      const dele = contam.filter((p) => p.conexaoId === id);
+      if (dele.length === 0) return [];
+      const de = dele.reduce((dia, p) => (p.dia > dia ? p.dia : dia), dele[0]!.dia);
+      return [{ conexaoId: id, nome: instituicao, total: somarPor(dele, (p) => p.valor), de, posicoes: dele }];
+    }),
+    fora: doBanco.filter((p) => !p.conta),
+    perguntas,
+    cadastrados: todos.filter((c) => !perguntas.includes(c) && !resgatados.includes(c)),
+    resgatados,
+  };
 }

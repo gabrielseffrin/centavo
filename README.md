@@ -59,7 +59,7 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Conexão com o banco
 
-É opcional. O app traz as compras do cartão e os gastos da conta para a pessoa conferir, e nada entra nos lançamentos sozinho. A pessoa autoriza os bancos no site da [Pluggy](https://passport.pluggy.ai), pelo Open Finance, e cola em Ajustes o Client ID, a Client Secret e o código de cada conexão.
+É opcional. O app traz as compras do cartão e os gastos da conta para a pessoa conferir, e nada entra nos lançamentos sozinho. Também mostra o que ela tem investido (veja [Investimentos](#investimentos)). A pessoa autoriza os bancos no site da [Pluggy](https://passport.pluggy.ai), pelo Open Finance, e cola em Ajustes o Client ID, a Client Secret e o código de cada conexão.
 
 - Uma compra que já foi lançada, à mão ou pela foto, é ligada em vez de somada (`src/dominio/comprasDoBanco.ts`). Na dúvida, o app pergunta. O que ele deixa de fora, como o pagamento da fatura, continua à vista.
 - Os dados passam pelos servidores da Pluggy. O app só lê (`src/pluggy/api.ts`), e a senha do banco nunca passa por ele.
@@ -102,16 +102,27 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Investimentos
 
-- O registro é manual: cofrinhos e CDBs, com aplicar, resgatar e atualizar valor. A Área do Investidor da B3 não mostra cofrinhos, por isso não há importação.
+O que a pessoa cadastra:
+
+- Cofrinhos e CDBs, com aplicar, resgatar e atualizar valor. A Área do Investidor da B3 não mostra cofrinhos, por isso não há importação de lá.
 - O valor atual e o rendimento não são gravados. Saem sempre do histórico, na ordem dos dias (e, no mesmo dia, na ordem do cadastro). Rendimento é o que vale hoje, mais o que foi resgatado, menos o que foi aplicado.
 - Aplicar e resgatar mexem na sobra do salário sem virar gasto nem receita. O que já estava investido no dia do cadastro não passa pelo Resumo, e por isso nada pode ser registrado antes desse dia.
 - O valor a informar é o líquido, para o imposto não aparecer como perda no resgate.
 - O Resumo avisa uma semana antes do vencimento, até o resgate ser registrado.
+
+O que vem do banco, pela Pluggy (`src/dominio/posicoes.ts`):
+
+- É só uma cópia do que o banco diz hoje, refeita a cada leitura. Nada disso mexe na sobra do salário: para isso, a pessoa registra em Aplicar.
+- O valor é o líquido, já sem o imposto. Quando o banco só informa o bruto, o app diz.
+- Alguns bancos continuam mandando, com valor, um CDB que já foi resgatado. Fica fora do total o que parou de se atualizar, o que já venceu e o que o banco dá como resgatado. Continua à vista, com o motivo, e a pessoa pode somar assim mesmo.
+- Uma lista vazia nunca apaga nada, porque também é o que vem quando falta autorização. Ficam os últimos valores, com um aviso.
+- O cofrinho do Mercado Pago não vem como investimento: chega como saldo reservado da conta. O app lê os dois.
+- O que já estava cadastrado à mão pode ser o mesmo dinheiro. Fica fora do total até a pessoa responder se é o mesmo ou outro.
 
 ## Pastas
 
 - `src/dominio`: regras puras de dinheiro, datas, faturas e senha.
 - `src/dados`: esquema, migrações e consultas.
 - `src/seguranca`: cofre, backup e sessão.
-- `src/pluggy`: leitura da Pluggy, busca das compras e teste do bloqueio de internet.
+- `src/pluggy`: leitura da Pluggy, busca das compras e dos investimentos e teste do bloqueio de internet.
 - `src/app` e `src/ui`: telas (Expo Router) e componentes.

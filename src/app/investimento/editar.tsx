@@ -1,11 +1,12 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { carteira } from '@/dados/panorama';
 import { rascunhoDeInvestimento, type CadastroDeInvestimento } from '@/dados/rascunho';
 import type { Investimento } from '@/dados/repositorio';
 import { diaCompleto, hoje } from '@/dominio/datas';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, Campo, CampoDeReais, Cartela, Escolha, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, Campo, CampoDeReais, Cartela, Escolha, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
 import { ICONE_DO_INVESTIMENTO } from '@/ui/investimentos';
 
@@ -13,7 +14,10 @@ const EM_BRANCO: CadastroDeInvestimento = { tipo: 'cofrinho', nome: '', institui
 
 export default function EditarInvestimento() {
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const carregado = useConsulta(async (r) => ({ existente: id ? await r.investimento(Number(id)) : null }), [id]);
+  const carregado = useConsulta(async (r) => {
+    const [existente, { bancos }] = await Promise.all([id ? r.investimento(Number(id)) : null, carteira(r)]);
+    return { existente, bancoMostraAlgo: bancos.some((b) => b.total > 0) };
+  }, [id]);
   return (
     <>
       <Stack.Screen options={{ title: id ? 'Editar investimento' : 'Novo investimento' }} />
@@ -22,11 +26,12 @@ export default function EditarInvestimento() {
   );
 }
 
-function Formulario({ existente }: { existente: Investimento | null }) {
+function Formulario({ existente, bancoMostraAlgo }: { existente: Investimento | null; bancoMostraAlgo: boolean }) {
   const repo = useRepositorio();
   const [retomado, setRetomado] = useState(() => !existente && rascunhoDeInvestimento.ler() !== null);
   const [cadastro, setCadastro] = useState<CadastroDeInvestimento>(() =>
     existente ? { ...EM_BRANCO, ...existente } : rascunhoDeInvestimento.ler() ?? EM_BRANCO);
+  const [noBanco, setNoBanco] = useState(existente?.noBanco ?? false);
   const [ocupado, setOcupado] = useState(false);
   const novo = existente === null;
   useEffect(() => { if (novo) rascunhoDeInvestimento.guardar(cadastro); }, [novo, cadastro]);
@@ -40,6 +45,8 @@ function Formulario({ existente }: { existente: Investimento | null }) {
       const dados = { nome: nome.trim(), instituicao: instituicao.trim(), tipo, vencimento: tipo === 'cdb' ? vencimento : null };
       if (existente) {
         await repo.editarInvestimento(existente.id, dados);
+        // Sem mexer no interruptor, a pergunta da aba continua sem resposta.
+        if (noBanco !== (existente.noBanco ?? false)) await repo.dizerSeEstaNoBanco(existente.id, noBanco);
         router.back();
       } else {
         const id = await repo.criarInvestimento(dados, temHoje > 0 ? { valor: temHoje, aplicado: aplicou || null } : null);
@@ -81,6 +88,12 @@ function Formulario({ existente }: { existente: Investimento | null }) {
             detalhe={vencimento ? 'O Resumo avisa uma semana antes' : 'Toque para escolher, se tiver'}
             aoTocar={() => escolherDia(vencimento ?? hoje(), (dia) => mudar({ vencimento: dia }))} />
           {vencimento ? <Botao titulo="Tirar vencimento" tipo="vazado" aoTocar={() => mudar({ vencimento: null })} /> : null}
+        </Cartela>
+      ) : null}
+      {existente && (bancoMostraAlgo || existente.noBanco) ? (
+        <Cartela>
+          <Linha titulo="O banco já mostra este dinheiro" detalhe="Só o valor do banco entra no total"
+            direita={<Interruptor rotulo="O banco já mostra este dinheiro" ligado={noBanco} aoMudar={setNoBanco} />} />
         </Cartela>
       ) : null}
       {existente ? <Botao titulo="Apagar investimento" tipo="perigo" aoTocar={remover} /> : (

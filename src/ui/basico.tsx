@@ -282,7 +282,7 @@ export function Linha({ icone, titulo, detalhe, direita, aoTocar }: {
       {icone ? <Icone nome={icone} /> : null}
       <View style={{ flex: 1 }}>
         <Texto tipo="forte" numberOfLines={1}>{titulo}</Texto>
-        {detalhe ? <Texto tipo="nota" cor="suave" numberOfLines={2}>{detalhe}</Texto> : null}
+        {detalhe ? <Texto tipo="nota" cor="suave" numberOfLines={3}>{detalhe}</Texto> : null}
       </View>
       {direita}
     </>
@@ -302,6 +302,16 @@ export function Interruptor({ rotulo, ligado, aoMudar }: { rotulo: string; ligad
   return (
     <Switch accessibilityLabel={rotulo} value={ligado} onValueChange={aoMudar}
       trackColor={{ true: cores.acento, false: cores.linha }} thumbColor={ligado ? cores.sobreAcento : cores.suave} />
+  );
+}
+
+/** Uma linha de uma cartela de valores. */
+export function Total({ rotulo, valor, cor = 'tinta' }: { rotulo: string; valor: Centavos; cor?: 'tinta' | 'positivo' }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: espaco.m, paddingVertical: 10 }}>
+      <Texto style={{ flex: 1 }}>{rotulo}</Texto>
+      <Dinheiro valor={valor} cor={cor} />
+    </View>
   );
 }
 

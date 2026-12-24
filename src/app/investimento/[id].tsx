@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { diaCompleto, hoje } from '@/dominio/datas';
 import { acompanhar, descreverVencimento, type Passo, type TipoDeRegistro } from '@/dominio/investimento';
 import { useConsulta } from '@/seguranca/Sessao';
-import { Botao, BotaoDeIcone, Cartela, Dinheiro, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, BotaoDeIcone, Cartela, Dinheiro, Linha, Secao, Tela, Texto, Total } from '@/ui/basico';
 import { frasesDeRendimento, NOME_DO_REGISTRO } from '@/ui/investimentos';
 import { espaco } from '@/ui/tema';
 
@@ -12,14 +12,14 @@ export default function TelaDoInvestimento() {
   const investimento = useConsulta((r) => r.investimento(id), [id]);
   if (!investimento) return null;
 
-  const { nome, instituicao, vencimento, registros } = investimento;
+  const { nome, instituicao, vencimento, registros, noBanco } = investimento;
   const { valor, aplicado, resgatado, rendimento, informadoEm, passos } = acompanhar(registros);
   const vazio = passos.length === 0;
   const registrar = (tipo: TipoDeRegistro) =>
     router.push({ pathname: '/investimento/registro', params: { investimento: id, tipo } });
 
   return (
-    <Tela rodape={valor > 0
+    <Tela rodape={valor > 0 && !noBanco
       ? <Botao titulo="Atualizar valor" aoTocar={() => registrar('atualizacao')} />
       : <Botao titulo="Aplicar" aoTocar={() => registrar('aplicacao')} />}>
       <Stack.Screen options={{
@@ -31,9 +31,10 @@ export default function TelaDoInvestimento() {
       }} />
 
       <View style={{ alignItems: 'center', gap: 4 }}>
-        <Dinheiro tipo="destaque" valor={valor} adjustsFontSizeToFit numberOfLines={1} />
+        {noBanco ? null : <Dinheiro tipo="destaque" valor={valor} adjustsFontSizeToFit numberOfLines={1} />}
         <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>
-          {vazio ? 'Nada aplicado ainda.'
+          {noBanco && !passos.at(-1)?.total ? 'O valor deste dinheiro vem do banco, na aba Investimentos. Aqui ficam o que você aplicou e o que resgatou, para a sobra do salário ficar certa.'
+            : vazio ? 'Nada aplicado ainda.'
             : valor === 0 ? (passos.at(-1)!.total ? 'Já resgatado.' : 'Pelas contas, não sobrou nada. Se ainda há dinheiro lá, atualize o valor.')
               : informadoEm ? `Valor informado em ${diaCompleto(informadoEm)}` : 'Só o que você aplicou. Atualize para ver o rendimento.'}
         </Texto>
@@ -42,7 +43,7 @@ export default function TelaDoInvestimento() {
         ))}
       </View>
 
-      {vazio ? null : (
+      {vazio || noBanco ? null : (
         <Cartela>
           <Total rotulo="Aplicado" valor={aplicado} />
           {resgatado > 0 ? <Total rotulo="Resgatado" valor={resgatado} /> : null}
@@ -50,7 +51,7 @@ export default function TelaDoInvestimento() {
         </Cartela>
       )}
 
-      {valor > 0 ? (
+      {noBanco ? <Botao titulo="Resgatar" tipo="vazado" aoTocar={() => registrar('resgate')} /> : valor > 0 ? (
         <View style={{ flexDirection: 'row', gap: espaco.p }}>
           <View style={{ flex: 1 }}><Botao titulo="Aplicar" tipo="vazado" aoTocar={() => registrar('aplicacao')} /></View>
           <View style={{ flex: 1 }}><Botao titulo="Resgatar" tipo="vazado" aoTocar={() => registrar('resgate')} /></View>
@@ -61,7 +62,7 @@ export default function TelaDoInvestimento() {
         <Secao titulo="Histórico">
           <Cartela>
             {[...passos].reverse().map((p) => (
-              <Linha key={p.id} titulo={p.total ? 'Resgate total' : NOME_DO_REGISTRO[p.tipo]} detalhe={detalheDoPasso(p)}
+              <Linha key={p.id} titulo={p.total ? 'Resgate total' : NOME_DO_REGISTRO[p.tipo]} detalhe={noBanco ? diaCompleto(p.data) : detalheDoPasso(p)}
                 direita={<Dinheiro tipo="forte" valor={p.valor} />}
                 aoTocar={() => router.push({ pathname: '/investimento/registro', params: { investimento: id, registro: p.id } })} />
             ))}
@@ -74,13 +75,4 @@ export default function TelaDoInvestimento() {
 
 function detalheDoPasso({ data, rendeu }: Passo): string {
   return rendeu === 0 ? diaCompleto(data) : `${diaCompleto(data)}, ${frasesDeRendimento(rendeu).curta}`;
-}
-
-function Total({ rotulo, valor, cor = 'tinta' }: { rotulo: string; valor: number; cor?: 'tinta' | 'positivo' }) {
-  return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: espaco.m, paddingVertical: 10 }}>
-      <Texto style={{ flex: 1 }}>{rotulo}</Texto>
-      <Dinheiro valor={valor} cor={cor} />
-    </View>
-  );
 }

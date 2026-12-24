@@ -81,14 +81,15 @@ function Formulario({ investimento, existente, tipo }: {
           <Linha icone="checkmark-done-outline" titulo="Resgatei tudo" detalhe="Zera o investimento, qualquer que seja o valor"
             direita={(
               <Interruptor rotulo="Resgatei tudo" ligado={dados.total}
-                aoMudar={(total) => mudar({ total, valor: total && dados.valor === 0 ? antes.valor : dados.valor })} />
+                // No que o banco mostra, a conta à mão ficou velha: melhor digitar quanto caiu.
+                aoMudar={(total) => mudar({ total, valor: total && dados.valor === 0 && !investimento.noBanco ? antes.valor : dados.valor })} />
             )} />
         ) : null}
       </Cartela>
-      {dados.valor > 0 ? (
+      {dados.valor > 0 && !investimento.noBanco ? (
         <Texto>{`Depois de salvar: ${formatarReais(depois.valor)}. ${frasesDeRendimento(depois.rendimento).ateAgora}`}</Texto>
       ) : null}
-      {informadoNoDia.length > 0 ? (
+      {informadoNoDia.length > 0 && !investimento.noBanco ? (
         <Texto cor="suave">
           {informadoNoDia.some((r) => r.tipo === 'inicial')
             ? 'O valor inicial é deste mesmo dia. Se ele já contava este dinheiro, corrija-o no histórico.'
