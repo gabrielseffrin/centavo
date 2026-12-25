@@ -1,34 +1,43 @@
 import { router, Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import { aceitar, entrouNaConta, type Candidato } from '@/dados/entradas';
+import { finaisSemDono, partes } from '@/dados/panorama';
 import { ehConvenio, type Categoria } from '@/dados/repositorio';
-import { ficaDeFora, nomeDaLoja, type MotivoDeFora } from '@/dominio/comprasDoBanco';
+import { ficaDeFora, type MotivoDeFora } from '@/dominio/comprasDoBanco';
 import { diaCurto, diaDeDate, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { somarDias } from '@/dominio/periodo';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
-import { finaisSemDono } from '@/dados/panorama';
-import { comprasParaLancar, type CompraParaLancar } from '@/pluggy/compras';
+import { comprasParaLancar, nomeNoBanco, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, TelaDeBlocos, Texto, type Bloco } from '@/ui/basico';
+import { Candidatos } from '@/ui/Candidatos';
 import { AvisoDeFinais, PAUSA_MS } from '@/ui/Dono';
 import { espaco } from '@/ui/tema';
 
 const DE_FORA: Record<MotivoDeFora, string> = {
-  fatura: 'Pagamento de fatura', guardado: 'Guardado ou investido', transferencia: 'Transferência entre contas suas',
+  fatura: 'Pagamento de fatura', guardado: 'Guardado ou investido', transferencia: 'Entre contas suas',
 };
+function porQueFora(c: CompraParaLancar): string {
+  if (c.situacao === 'lancada') return 'Você apagou o lançamento';
+  if (c.parteDe !== null) return `Parte de ${c.parteDeNome}`;
+  if (!ficaDeFora(c.motivo)) return 'Você deixou de fora';
+  return entrouNaConta(c) && c.motivo === 'guardado' ? 'Veio de investimento. Toque se quiser somar à sobra' : DE_FORA[c.motivo as MotivoDeFora];
+}
 /** Por quantos dias ainda interessa rever o que já foi tratado. */
 const DIAS_TRATADOS = 60;
 /** Quantas das já tratadas aparecem de cada vez. */
 const TRATADAS_POR_VEZ = 30;
 
-export default function ComprasDoBanco() {
+export default function DoBanco() {
   const repo = useRepositorio();
   const lido = useConsulta(async (r) => {
-    const [compras, meios, categorias, busca, contas, semDono] = await Promise.all(
-      [comprasParaLancar(r), r.meios(), r.categorias(), ultimaBusca(r), r.contasLigadas(), finaisSemDono(r)]);
-    return { compras, categorias, busca, semDono, temConta: contas.length > 0, meios: new Map(meios.filter((m) => !ehConvenio(m)).map((m) => [m.id, m.nome])) };
+    const [compras, meios, categorias, busca, contas, semDono, daFatura] = await Promise.all(
+      [comprasParaLancar(r), r.meios(), r.categorias(), ultimaBusca(r), r.contasLigadas(), finaisSemDono(r), partes(r, hoje())]);
+    const devem = [...new Set(daFatura.filter((p) => p.falta !== null && p.falta > 0).map((p) => p.nome))];
+    return { compras, categorias, busca, semDono, devem, temConta: contas.length > 0, meios: new Map(meios.filter((m) => !ehConvenio(m)).map((m) => [m.id, m.nome])) };
   });
   const [pedido, setPedido] = useState({ vez: 0, deNovo: false });
   const [buscando, setBuscando] = useState(true);
@@ -45,7 +54,7 @@ export default function ComprasDoBanco() {
   }, [repo, pedido]);
   if (!lido) return null;
 
-  const { compras, meios, categorias, busca, temConta, semDono } = lido;
+  const { compras, meios, categorias, busca, temConta, semDono, devem } = lido;
   const novas = compras.filter((c) => c.situacao === 'nova');
   // Uma já lançada também volta para cá quando o banco muda o valor.
   const [emDuvida, certas] = [compras.filter((c) => c.duvida), novas.filter((c) => !c.duvida)];
@@ -66,10 +75,21 @@ export default function ComprasDoBanco() {
   }
 
   async function lancarTodas() {
-    const soma = certas.reduce((total, { dados }) => total + (dados.tipo === 'gasto' ? dados.valor : -dados.valor), 0);
-    const sim = await confirmar(certas.length === 1 ? 'Lançar esta compra?' : `Lançar ${certas.length} compras?`,
-      `${certas.length === 1 ? 'São' : 'Somam'} ${formatarReais(soma)}. Entram com o nome e a categoria da lista, e dá para corrigir depois.`, 'Lançar');
+    const entradas = certas.filter(entrouNaConta);
+    const entra = entradas.reduce((total, { dados }) => total + dados.valor, 0);
+    const sai = certas.filter((c) => !entrouNaConta(c)).reduce((total, { dados }) => total + (dados.tipo === 'gasto' ? dados.valor : -dados.valor), 0);
+    const somas = [sai > 0 && `saem ${formatarReais(sai)}`, sai < 0 && `voltam ${formatarReais(-sai)} em estornos`, entra > 0 && `entram ${formatarReais(entra)}`].filter(Boolean).join(' e ');
+    // O app pode não ter reconhecido quem mandou, e a parte de alguém não é receita.
+    const cuidado = entradas.length > 0 && devem.length > 0 ? ` Se algum é a parte de ${devem.join(' ou de ')}, toque nele antes.` : '';
+    const sim = await confirmar(certas.length === 1 ? 'Lançar?' : `Lançar ${certas.length} de uma vez?`,
+      `${somas ? `${somas[0]!.toUpperCase()}${somas.slice(1)}. ` : ''}${certas.length === 1 ? 'Vai' : 'Vão'} com o nome e a categoria da lista, e dá para corrigir depois.${cuidado}`, 'Lançar');
     if (sim) await repo.lancarNovas(certas.map(({ id, dados }) => ({ id, dados })));
+  }
+
+  async function naoEraDe({ id, parteDeNome }: CompraParaLancar) {
+    if (await confirmar(`Não é a parte de ${parteDeNome}?`, `Ela deixa de contar no acerto de ${parteDeNome}. O que você marcou à mão continua marcado.`, 'Desfazer')) {
+      await fazer('decidindo', () => repo.desfazerParte(id));
+    }
   }
 
   const blocos: Bloco[] = [
@@ -80,6 +100,7 @@ export default function ComprasDoBanco() {
           <EmDuvida compra={compra} meio={entraEm(compra)} categorias={categorias} ocupado={ocupado !== null} nomeDo={nomeDo}
             aoLigar={(lancamentoId) => void fazer('decidindo', () => repo.ligarCompra(compra.id, lancamentoId))}
             aoManter={() => void fazer('decidindo', () => repo.manterValor(compra.id))}
+            aoAceitar={(c) => void fazer('decidindo', () => aceitar(repo, compra, c))}
             aoDeixar={() => void fazer('decidindo', () => repo.deixarDeFora(compra.id))} />
         </Secao>
       ),
@@ -114,20 +135,19 @@ export default function ComprasDoBanco() {
             </Texto>
             {semDono.length > 0 ? <View style={{ gap: espaco.p }}><AvisoDeFinais semDono={semDono} /></View> : null}
             {blocos.length === 0 && !buscando && !erro && busca.problemas.length === 0 && temConta
-              ? <Texto cor="suave" style={{ textAlign: 'center' }}>Nenhuma compra para conferir.</Texto> : null}
+              ? <Texto cor="suave" style={{ textAlign: 'center' }}>Nada para conferir.</Texto> : null}
           </>
         }
         depois={
           <>
-            <Tratadas titulo="Já estavam lançadas" icone="checkmark-done-outline" compras={jaLancadas}
-              detalhe={(c) => `${diaCurto(c.dia)}, ${entraEm(c)}`} />
-            <Tratadas titulo="Deixadas de fora" icone="remove-circle-outline" compras={deFora}
-              detalhe={(c) => `${diaCurto(c.dia)}. ${ficaDeFora(c.motivo) && c.situacao === 'fora' ? DE_FORA[c.motivo as MotivoDeFora]
-                : c.situacao === 'lancada' ? 'Você apagou o lançamento' : 'Você deixou de fora'}`} />
+            <Tratadas titulo="Já estavam lançados" icone="checkmark-done-outline" compras={jaLancadas}
+              detalhe={(c) => `${diaCurto(c.dia)}, ${entraEm(c)}`} aoTocar={abrir} />
+            <Tratadas titulo="Ficaram de fora" icone="remove-circle-outline" compras={deFora}
+              detalhe={(c) => `${diaCurto(c.dia)}. ${porQueFora(c)}`} aoTocar={(c) => (c.parteDe === null ? abrir(c) : void naoEraDe(c))} />
           </>
         }
         rodape={certas.length > 0 ? (
-          <Botao titulo={certas.length === 1 ? 'Lançar a nova' : `Lançar as ${certas.length} novas`} aoTocar={() => void fazer('lancando', lancarTodas)}
+          <Botao titulo={certas.length === 1 ? 'Lançar' : `Lançar ${certas.length} de uma vez`} aoTocar={() => void fazer('lancando', lancarTodas)}
             ocupado={ocupado === 'lancando'} desativado={buscando || ocupado !== null} />
         ) : undefined} />
     </>
@@ -147,8 +167,8 @@ const abrir = ({ id, duvida, lancamentoId }: CompraParaLancar) =>
 function LinhaDaCompra({ compra, detalhe, categorias }: { compra: CompraParaLancar; detalhe: string; categorias: Categoria[] }) {
   const { dados } = compra;
   // O nome que a pessoa deu à compra anterior pode não servir para esta: "Mercado Livre" vende de tudo.
-  const noBanco = nomeDaLoja(compra.descricao);
-  const partes = [dados.tipo === 'receita' && 'Estorno', detalhe, dados.parcelas > 1 && `em ${dados.parcelas}x`].filter(Boolean).join(', ');
+  const noBanco = nomeNoBanco(compra);
+  const partes = [entrouNaConta(compra) ? 'Entrou' : dados.tipo === 'receita' && 'Estorno', detalhe, dados.parcelas > 1 && `em ${dados.parcelas}x`].filter(Boolean).join(', ');
   return (
     <Linha icone={categorias.find((c) => c.id === dados.categoriaId)?.icone ?? 'help-outline'} titulo={dados.descricao}
       detalhe={dados.descricao === noBanco ? partes : `${partes}. No banco: ${noBanco}`} aoTocar={() => abrir(compra)}
@@ -156,19 +176,21 @@ function LinhaDaCompra({ compra, detalhe, categorias }: { compra: CompraParaLanc
   );
 }
 
-function EmDuvida({ compra, meio, categorias, ocupado, nomeDo, aoLigar, aoManter, aoDeixar }: {
+function EmDuvida({ compra, meio, categorias, ocupado, nomeDo, aoLigar, aoManter, aoAceitar, aoDeixar }: {
   compra: CompraParaLancar; meio: string; categorias: Categoria[]; ocupado: boolean; nomeDo: (meioId: number) => string;
-  aoLigar: (lancamentoId: number) => void; aoManter: () => void; aoDeixar: () => void;
+  aoLigar: (lancamentoId: number) => void; aoManter: () => void; aoAceitar: (c: Candidato) => void; aoDeixar: () => void;
 }) {
   const { lancamentoId } = compra;
+  const temOpcao = compra.parecidos.length + compra.candidatos.length > 0;
   return (
     <Cartela>
       <LinhaDaCompra compra={compra} detalhe={`${diaCurto(compra.dia)}, ${meio}`} categorias={categorias} />
       <Texto tipo="nota" cor="alerta">{compra.duvida}</Texto>
+      <Candidatos candidatos={compra.candidatos} ocupado={ocupado} aoAceitar={aoAceitar} />
       {compra.parecidos.map((l) => (
         <Linha key={l.id} icone="copy-outline" titulo={l.descricao}
           detalhe={`${formatarReais(l.valor)}${l.parcelas > 1 ? ` em ${l.parcelas}x` : ''} em ${diaCurto(l.data)}, ${nomeDo(l.meioId)}`}
-          direita={<Botao titulo="É esta" tipo="vazado" aoTocar={() => aoLigar(l.id)} desativado={ocupado} />} />
+          direita={<Botao titulo={entrouNaConta(compra) ? 'É este' : 'É esta'} tipo="vazado" aoTocar={() => aoLigar(l.id)} desativado={ocupado} />} />
       ))}
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         {lancamentoId ? (
@@ -179,7 +201,7 @@ function EmDuvida({ compra, meio, categorias, ocupado, nomeDo, aoLigar, aoManter
         ) : (
           <>
             <Botao titulo="Deixar de fora" tipo="vazado" aoTocar={aoDeixar} desativado={ocupado} />
-            <Botao titulo={compra.parecidos.length > 0 ? 'É outra compra' : 'Conferir'} tipo="vazado" aoTocar={() => abrir(compra)} desativado={ocupado} />
+            <Botao titulo={!temOpcao ? 'Conferir' : entrouNaConta(compra) ? 'É outro' : 'É outra compra'} tipo="vazado" aoTocar={() => abrir(compra)} desativado={ocupado} />
           </>
         )}
       </View>
@@ -188,8 +210,8 @@ function EmDuvida({ compra, meio, categorias, ocupado, nomeDo, aoLigar, aoManter
 }
 
 /** O que já foi resolvido fica recolhido, mas à mão: um engano do app se corrige daqui. */
-function Tratadas({ titulo, icone, compras, detalhe }: {
-  titulo: string; icone: string; compras: CompraParaLancar[]; detalhe: (compra: CompraParaLancar) => string;
+function Tratadas({ titulo, icone, compras, detalhe, aoTocar }: {
+  titulo: string; icone: string; compras: CompraParaLancar[]; detalhe: (compra: CompraParaLancar) => string; aoTocar: (compra: CompraParaLancar) => void;
 }) {
   const [ate, setAte] = useState(0);
   if (compras.length === 0) return null;
@@ -197,7 +219,7 @@ function Tratadas({ titulo, icone, compras, detalhe }: {
     <Cartela>
       <Linha icone={icone} titulo={`${titulo}: ${compras.length}`} aoTocar={() => setAte(ate > 0 ? 0 : TRATADAS_POR_VEZ)} direita={<Icone nome={ate > 0 ? 'chevron-up' : 'chevron-down'} />} />
       {compras.slice(0, ate).map((c) => (
-        <Linha key={c.id} titulo={c.dados.descricao} detalhe={detalhe(c)} aoTocar={() => abrir(c)}
+        <Linha key={c.id} titulo={c.dados.descricao} detalhe={detalhe(c)} aoTocar={() => aoTocar(c)}
           direita={c.dados.valor > 0 ? <Dinheiro valor={c.valor} /> : <Icone nome="chevron-forward" />} />
       ))}
       {ate > 0 && ate < compras.length ? <Botao titulo="Mostrar mais" tipo="vazado" aoTocar={() => setAte(ate + TRATADAS_POR_VEZ)} /> : null}

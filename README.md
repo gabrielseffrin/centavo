@@ -60,9 +60,11 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Conexão com o banco
 
-É opcional. O app traz as compras do cartão e os gastos da conta para a pessoa conferir, e nada entra nos lançamentos sozinho. Também mostra o que ela tem investido (veja [Investimentos](#investimentos)). A pessoa autoriza os bancos no site da [Pluggy](https://passport.pluggy.ai), pelo Open Finance, e cola em Ajustes o Client ID, a Client Secret e o código de cada conexão.
+É opcional. O app traz as compras do cartão e o que saiu e entrou na conta para a pessoa conferir, e nada entra nos lançamentos sozinho. Também mostra o que ela tem investido (veja [Investimentos](#investimentos)). A pessoa autoriza os bancos no site da [Pluggy](https://passport.pluggy.ai), pelo Open Finance, e cola em Ajustes o Client ID, a Client Secret e o código de cada conexão.
 
-- Uma compra que já foi lançada, à mão ou pela foto, é ligada em vez de somada (`src/dominio/comprasDoBanco.ts`). Na dúvida, o app pergunta. O que ele deixa de fora, como o pagamento da fatura, continua à vista.
+- Uma compra que já foi lançada, à mão ou pela foto, é ligada em vez de somada (`src/dominio/comprasDoBanco.ts`). Na dúvida, o app pergunta. O que ele deixa de fora, como o pagamento da fatura, continua à vista, menos o que a conta rende em centavos.
+- O dinheiro que entra pode ser o salário já previsto, a parte de alguém na fatura ou uma transferência entre contas da própria pessoa. Contar qualquer um deles como receita somaria duas vezes, então o app oferece "É este" ou deixa de fora (`src/dados/entradas.ts`). O que o texto do banco quer dizer fica em `src/dominio/textosDoBanco.ts`.
+- Do CPF de quem pagou ou recebeu, o app guarda à parte só os seis números do meio, que bastam para reconhecer a mesma pessoa. O CNPJ fica inteiro. Nos gastos, o texto do banco fica como veio, e alguns bancos escrevem o CPF nele.
 - Os dados passam pelos servidores da Pluggy. O app só lê (`src/pluggy/api.ts`), e a senha do banco nunca passa por ele.
 - **A Pluggy orienta a não guardar a Client Secret em um celular**, porque ela dá acesso a todos os bancos liberados em Acesso via API. Aqui cada pessoa usa a própria. Ela fica no `centavo.db`, só é enviada à Pluggy e não entra no backup. Se o aparelho for perdido, gere outra no site e não mantenha a anterior.
 - `plugins/internet-fechada.js` usa o Network Security Config do Android: só os endereços listados em `app.config.ts` completam uma conexão. Isso não alcança código nativo que traga a própria criptografia de rede, e o app não tem nenhum.
@@ -72,7 +74,7 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 ## Cartão usado por mais de uma pessoa
 
 - Em cada cartão, a pessoa diz quem mais usa e de quem é cada final que o banco mostrou. Os nomes só saem do aparelho dentro do backup, que é cifrado.
-- A fatura continua com o total. Gastos, categorias e o que já está comprometido contam só a parte de quem usa o app, e o que o outro manda não é receita.
+- A fatura continua com o total. Gastos, categorias e o que já está comprometido contam só a parte de quem usa o app, e o que o outro manda não é receita: quando o Pix chega do banco e a pessoa confirma, ele abate o que falta nas faturas.
 - O dono vem do final do cartão até alguém escolher à mão; a partir daí, nada muda a escolha sozinho. Se o banco não mandar o final, dá para marcar as compras na própria fatura.
 - O final separa duas compras à vista iguais no mesmo dia. Nas parceladas ele só desempata, porque o banco pode trocar o cartão no meio das parcelas.
 - Tirar alguém da lista não mexe no que já foi dessa pessoa.

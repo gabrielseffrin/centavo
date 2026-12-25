@@ -63,7 +63,7 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
     try {
       await abrirSessao(chaves);
       await repo.guardarChavesDaPluggy(chaves);
-      // Sem esperar: o que falhar aparece nas compras do banco.
+      // Sem esperar: o que falhar aparece em Do banco.
       buscarCompras(repo, true).catch(() => {});
       rascunhoDaPluggy.descartar();
       aoGuardar();
@@ -84,7 +84,7 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
       {!atual ? (
         <>
           <Texto>
-            A Pluggy lê seus bancos pelo Open Finance, e o Centavo mostra as compras novas para você conferir e o que você tem investido.
+            A Pluggy lê seus bancos pelo Open Finance, e o Centavo mostra o que saiu e entrou para você conferir, e o que você tem investido.
             Nada entra nos lançamentos sozinho. É opcional: sem ela, o app funciona inteiro.
           </Texto>
           <Secao titulo="Antes de ligar">
@@ -114,7 +114,7 @@ function Desligar() {
   const repo = useRepositorio();
   async function desligar() {
     if (await confirmar('Desligar a conexão?',
-      'As chaves, os bancos, os investimentos que eles mostravam e as compras que faltam conferir saem deste aparelho. O que já foi lançado e o que você cadastrou à mão ficam. No site da Pluggy, o acesso continua até você desligar lá.', 'Desligar')) {
+      'As chaves, os bancos, os investimentos que eles mostravam e o que falta conferir saem deste aparelho. O que já foi lançado e o que você cadastrou à mão ficam. No site da Pluggy, o acesso continua até você desligar lá.', 'Desligar')) {
       await gravar(() => repo.desligarPluggy());
     }
   }
@@ -164,7 +164,7 @@ function Conectado({ desde, conexoes, ligadas, meios, posicoes, aoTrocar }: {
 
   return (
     <Tela>
-      {ligadas.length > 0 ? <Botao titulo="Ver as compras do banco" aoTocar={() => router.push('/banco')} />
+      {ligadas.length > 0 ? <Botao titulo="Ver o que veio do banco" aoTocar={() => router.push('/banco')} />
         : conexoes.length > 0 ? <Texto>Toque em cada conta e escolha onde ela entra no Centavo.</Texto> : null}
       {conexoes.map((conexao) => (
         <Banco key={conexao.id} conexao={conexao} pluggy={pluggy} ligadas={ligadas} meios={meios} posicoes={posicoes.filter((p) => p.conexaoId === conexao.id)} />
@@ -307,17 +307,18 @@ function Conta({ conta, conexaoId, ligadas, meios, daMesmaConexao }: {
         aoTocar={() => setAberta(!aberta)} direita={<Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />} />
       {aberta && servem.length === 0 ? (
         <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
-          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'Cadastre este cartão no Centavo para as compras terem onde entrar.' : 'Cadastre esta conta no Centavo para os gastos terem onde entrar.'}</Texto>
+          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'Cadastre este cartão no Centavo para as compras terem onde entrar.' : 'Cadastre esta conta no Centavo para o que sai e entra nela ter onde ficar.'}</Texto>
           <Botao titulo="Cadastrar" tipo="vazado" aoTocar={() => router.push('/meio/editar')} />
         </View>
       ) : null}
       {aberta && servem.length > 0 ? (
         <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
-          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'As compras deste cartão entram em:' : 'O que sair desta conta entra em:'}</Texto>
+          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'As compras deste cartão entram em:' : 'O que sair e entrar nesta conta vai para:'}</Texto>
           <Escolha valor={ligada?.meioId ?? 0} aoEscolher={(id) => void escolher(id)}
             opcoes={[...servem.map((m) => ({ valor: m.id, rotulo: m.nome })), { valor: 0, rotulo: 'Não trazer' }]} />
           {ligada ? (
-            <Linha icone="calendar-outline" titulo={`Desde ${diaPorExtenso(ligada.desde).toLowerCase()}`} detalhe={conta.tipo === 'credito' ? 'Antes disso, só as parceladas' : 'O que veio antes não aparece'}
+            <Linha icone="calendar-outline" titulo={`Desde ${diaPorExtenso(ligada.desde).toLowerCase()}`} detalhe={conta.tipo === 'credito' ? 'Antes disso, só as parceladas'
+              : ligada.entradasDesde && ligada.entradasDesde > ligada.desde ? `O que entrou, só desde ${diaCurto(ligada.entradasDesde)}` : 'O que veio antes não aparece'}
               aoTocar={() => escolherDia(ligada.desde, (desde) => void gravar(() => repo.ligarConta({ ...ligada, desde })), { de: somarDias(hoje(), -365), ate: hoje() })} />
           ) : null}
         </View>

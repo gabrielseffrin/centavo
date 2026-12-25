@@ -1,9 +1,10 @@
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import { aceitar, emAberto, type Candidato } from '@/dados/entradas';
 import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
-  ehCartao, ehConvenio, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
+  ehCartao, ehConvenio, MUDOU_NO_BANCO, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
   type EntradaRecebida, type Lancamento, type Meio, type Pessoa,
 } from '@/dados/repositorio';
 import { parecidos } from '@/dominio/comprasDoBanco';
@@ -13,11 +14,12 @@ import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { diaDoPagamento, mesDoDesconto, somarDias } from '@/dominio/periodo';
 import type { AConferir, Duvida } from '@/nota/preencher';
 import { enviarLeitura } from '@/nota/relatorio';
-import { comprasParaLancar, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
+import { comprasParaLancar, comoParteDe, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Escolha, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Candidatos } from '@/ui/Candidatos';
 import { EscolhaDeDono } from '@/ui/Dono';
 import { escolherDia } from '@/ui/escolherDia';
 import { espaco } from '@/ui/tema';
@@ -44,7 +46,7 @@ export default function TelaDeLancamento() {
   return (
     <>
       <Stack.Screen options={{ title: id ? 'Editar lançamento' : 'Novo lançamento' }} />
-      {carregado && compraId && !carregado.compra ? <Tela><Texto>O banco mudou esta compra. Volte à lista e abra de novo.</Texto></Tela>
+      {carregado && compraId && !carregado.compra ? <Tela><Texto>{MUDOU_NO_BANCO}</Texto></Tela>
         : carregado ? <Formulario key={foto} id={id ? Number(id) : null} {...carregado} /> : null}
     </>
   );
@@ -58,6 +60,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   donoGravado: { final: string | null; escolhido: number } | null;
 }) {
   const repo = useRepositorio();
+  const navegacao = useNavigation();
   const avulso = id === null && !compra;
   const daCompra = compra && { dados: compra.dados, nota: null, conferir: conferirDaCompra(compra), digitado: {} };
   const [emEdicao, setEmEdicao] = useState<RascunhoDeLancamento>(() => (avulso ? rascunho.ler() : daCompra) ?? {
@@ -70,6 +73,8 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   });
   const { dados, nota, conferir } = emEdicao;
   const [mudouOMes, setMudouOMes] = useState(false);
+  /** A entrada do banco é a parte desta pessoa no cartão, e não receita. */
+  const [parteDe, setParteDe] = useState<Pessoa | null>(null);
   const [ocupado, setOcupado] = useState(false);
   // A busca pode terminar com o formulário aberto e trazer outro valor.
   const [aoAbrir] = useState(compra);
@@ -111,6 +116,8 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   const jaEra = existente?.donoId ? { id: existente.donoId, nome: existente.donoNome! } : compra?.sugerido;
   const podemSer = jaEra && !pessoas.some((p) => p.id === jaEra.id) ? [...pessoas, jaEra] : pessoas;
   const daVez = categorias.filter((c) => c.tipo === dados.tipo);
+  const entrada = aoAbrir && emAberto(aoAbrir) ? aoAbrir : null;
+  const comoParte = useConsulta(async (r) => (entrada && parteDe ? { pessoaId: parteDe.id, opcoes: await comoParteDe(r, entrada, parteDe.id) } : null), [entrada, parteDe]);
   // Trocar de meio ou de tipo não apaga o número lido ou escolhido: ele só não vale onde não há parcelas.
   const parcelavel = dados.tipo === 'gasto' && (cartao ?? convenio) !== null;
   const parcelas = parcelavel ? dados.parcelas : 1;
@@ -122,49 +129,36 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     mudar({ meioId, ajusteFatura: novo?.tipo === meio?.tipo ? dados.ajusteFatura : 0 });
   };
 
-  async function salvar() {
-    setOcupado(true);
-    try {
-      const categoria = daVez.find((c) => c.id === dados.categoriaId);
-      const prontos: DadosDoLancamento = {
-        ...dados,
-        parcelas,
-        categoriaId: categoria?.id ?? null,
-        descricao: dados.descricao.trim() || categoria?.nome || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
-      };
-      if (aoAbrir) {
-        await repo.lancarCompra(aoAbrir, prontos);
-      } else if (id === null) {
-        await repo.criarLancamento(prontos, nota);
-        rascunho.descartar();
-      } else {
-        await repo.editarLancamento(id, prontos, mudouOMes);
-      }
-      router.back();
-    } catch (e) {
-      avisar('Não foi possível salvar', mensagemDe(e));
-      setOcupado(false);
+  const salvar = () => sairDepoisDe(async () => {
+    const categoria = daVez.find((c) => c.id === dados.categoriaId);
+    const prontos: DadosDoLancamento = {
+      ...dados,
+      parcelas,
+      categoriaId: categoria?.id ?? null,
+      descricao: dados.descricao.trim() || categoria?.nome || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
+    };
+    if (aoAbrir) {
+      await repo.lancarCompra(aoAbrir, prontos);
+    } else if (id === null) {
+      await repo.criarLancamento(prontos, nota);
+      rascunho.descartar();
+    } else {
+      await repo.editarLancamento(id, prontos, mudouOMes);
     }
-  }
+  });
 
-  async function ficarComOQueExiste(existenteId: number) {
-    setOcupado(true);
-    try {
-      if (compra) await repo.ligarCompra(compra.id, existenteId);
-      if (nota) await repo.completarComNota(existenteId, nota);
-      if (avulso) rascunho.descartar();
-      router.back();
-    } catch (e) {
-      avisar('Não foi possível guardar', mensagemDe(e));
-      setOcupado(false);
-    }
-  }
+  const ficarComOQueExiste = (existenteId: number) => sairDepoisDe(async () => {
+    if (compra) await repo.ligarCompra(compra.id, existenteId);
+    if (nota) await repo.completarComNota(existenteId, nota);
+    if (avulso) rascunho.descartar();
+  });
 
   async function sairDepoisDe(tarefa: () => Promise<void>) {
     setOcupado(true);
     try {
       await tarefa();
-      router.back();
+      // Com a busca gravando, salvar demora, e a pessoa pode já ter voltado.
+      if (navegacao.isFocused()) router.back();
     } catch (e) {
       avisar('Não foi possível salvar', mensagemDe(e));
       setOcupado(false);
@@ -248,6 +242,30 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     );
   }
 
+  const deQuem = entrada && pessoas.length > 0 ? (
+    <Secao titulo="É a parte de alguém no cartão?">
+      <Escolha valor={parteDe?.id ?? 0} aoEscolher={(pessoaId) => setParteDe(pessoas.find((p) => p.id === pessoaId) ?? null)}
+        opcoes={[{ valor: 0, rotulo: 'Não' }, ...pessoas.map((p) => ({ valor: p.id, rotulo: p.nome }))]} />
+    </Secao>
+  ) : null;
+
+  // O que é de outra pessoa não vira lançamento: nome, dia e categoria não servem para nada.
+  if (entrada && parteDe) {
+    // Ao trocar de pessoa, a consulta ainda responde pela anterior.
+    const opcoes = comoParte?.pessoaId === parteDe.id ? comoParte.opcoes : [];
+    const [unica, ...outras] = opcoes;
+    const guardar = (c: Candidato) => void sairDepoisDe(() => aceitar(repo, entrada, c));
+    return (
+      <Tela rodape={outras.length > 0 ? undefined : <Botao titulo="Salvar" ocupado={ocupado} desativado={!unica} aoTocar={() => guardar(unica!)} />}>
+        <Texto tipo="nota" cor="suave">{`No banco: “${entrada.descricao}”, em ${diaCurto(entrada.dia)}.`}</Texto>
+        <Dinheiro tipo="destaque" valor={entrada.valor} adjustsFontSizeToFit numberOfLines={1} style={{ textAlign: 'center' }} />
+        {deQuem}
+        {outras.length > 0 ? <Cartela><Candidatos candidatos={opcoes} ocupado={ocupado} aoAceitar={guardar} /></Cartela>
+          : unica?.tipo === 'parte' ? <Texto cor="suave">{`${unica.detalhe}. Não conta como receita.`}</Texto> : null}
+      </Tela>
+    );
+  }
+
   return (
     <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={dados.valor === 0 || !meio} />}>
       {avulso ? (
@@ -266,7 +284,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       {compra ? (
         <Texto tipo="nota" cor={falta ? 'alerta' : 'suave'}>
           {`No banco: “${compra.descricao}”.${falta ? ` Falta conferir: ${falta}.` : ''}${ligada
-            ? ` Já está ligada a ${ligada.descricao}, ${formatarReais(ligada.valor)} em ${diaCurto(ligada.data)}. Salvar aqui cria outro lançamento.` : ''}`}
+            ? ` Já ${compra.tipo === 'gasto' ? 'está ligada' : 'está ligado'} a ${ligada.descricao}, ${formatarReais(ligada.valor)} em ${diaCurto(ligada.data)}. Salvar aqui cria outro lançamento.` : ''}`}
         </Texto>
       ) : null}
       <Escolha valor={dados.tipo} aoEscolher={(tipo) => mudar({ tipo })}
@@ -277,6 +295,13 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
           jaAberto={id === null && dados.valor === 0 && !conferir.valor?.opcoes.length} />
         <AvisoDeDuvida de={conferir.valor} atual={dados.valor} mostrar={formatarReais} aoEscolher={(valor) => mudar({ valor })} />
       </View>
+
+      {entrada && entrada.candidatos.length > 0 ? (
+        <Cartela>
+          <Candidatos candidatos={entrada.candidatos} ocupado={ocupado} aoAceitar={(c) => void sairDepoisDe(() => aceitar(repo, entrada, c))} />
+        </Cartela>
+      ) : null}
+      {deQuem}
 
       {iguais.map((igual) => (
         <Cartela key={igual.id}>
@@ -302,7 +327,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
 
       <Cartela>
         <Linha icone="calendar-outline" titulo={diaPorExtenso(dados.data)}
-          detalhe={meio?.tipo === 'vale' && dados.data < meio.criadoEm ? 'Antes do cadastro: não muda o saldo' : 'Data da compra'}
+          detalhe={meio?.tipo === 'vale' && dados.data < meio.criadoEm ? 'Antes do cadastro: não muda o saldo' : dados.tipo === 'receita' && !cartao && !convenio ? 'Dia em que caiu' : 'Data da compra'}
           aoTocar={() => escolherDia(dados.data, (data) => mudar({ data }))} />
         <AvisoDeDuvida de={conferir.data} atual={dados.data} mostrar={(data) => diaPorExtenso(data)} aoEscolher={(data) => mudar({ data })} />
         {parcelavel ? (

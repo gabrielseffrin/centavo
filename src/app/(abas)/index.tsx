@@ -1,15 +1,16 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { entradasAConfirmar, faturasDeAgora, finaisSemDono, partes, regraDoCiclo, resumo as carregarResumo, type EntradaDoPeriodo } from '@/dados/panorama';
+import { previstasParaConfirmar, type Prevista } from '@/dados/entradas';
+import { faturasDeAgora, finaisSemDono, partes, regraDoCiclo, resumo as carregarResumo } from '@/dados/panorama';
 import { paraRetomar, prepararNovo, rascunho } from '@/dados/rascunho';
-import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia } from '@/dominio/datas';
+import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { acompanhar, descreverVencimento, pedeAtencao } from '@/dominio/investimento';
 import { somarDias } from '@/dominio/periodo';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
-import { confirmar } from '@/ui/avisos';
+import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
 import { AReceber, AvisoDeFinais } from '@/ui/Dono';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
@@ -24,7 +25,7 @@ export default function Resumo() {
   useFocusEffect(useCallback(() => setPendente(paraRetomar()), []));
   const faturas = useConsulta(async (r) => faturasDeAgora(r, agora, regraDoCiclo(await r.entradasFixas())), [agora]);
   const resumo = useConsulta((r) => carregarResumo(r, mes, agora), [mes, agora]);
-  const aConfirmar = useConsulta((r) => entradasAConfirmar(r, agora), [agora]);
+  const aConfirmar = useConsulta((r) => previstasParaConfirmar(r, agora), [agora]);
   const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
 
   const investimentos = useConsulta((r) => r.investimentos());
@@ -36,6 +37,8 @@ export default function Resumo() {
 
   if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup || !doBanco || !divisao) return null;
 
+  // O salário que o banco já mostra tem a pergunta dele logo abaixo.
+  const paraConferir = doBanco.novas - aConfirmar.filter((p) => p.noBanco).length;
   const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, dosOutros, porCategoria, proximos } = resumo;
   const emAndamento = pendente && ([pendente.dados.descricao, pendente.dados.valor > 0 ? formatarReais(pendente.dados.valor) : '']
     .filter(Boolean).join(', ') || 'Lido de uma foto');
@@ -73,11 +76,11 @@ export default function Resumo() {
         </Cartela>
       ) : null}
 
-      {doBanco.novas > 0 || doBanco.problema ? (
+      {paraConferir > 0 || doBanco.problema ? (
         <Cartela>
-          {doBanco.novas > 0 ? (
-            <Linha icone="business-outline" titulo={doBanco.novas === 1 ? '1 compra para conferir' : `${doBanco.novas} compras para conferir`}
-              detalhe="Vieram do banco e ainda não foram lançadas" aoTocar={() => router.push('/banco')} direita={<Icone nome="chevron-forward" />} />
+          {paraConferir > 0 ? (
+            <Linha icone="business-outline" titulo={`${paraConferir} para conferir`}
+              detalhe={paraConferir === 1 ? 'Veio do banco e ainda não foi lançado' : 'Vieram do banco e ainda não foram lançados'} aoTocar={() => router.push('/banco')} direita={<Icone nome="chevron-forward" />} />
           ) : null}
           {doBanco.problema ? (
             <Linha icone="alert-circle-outline" titulo="O banco precisa de atenção" detalhe={doBanco.problema} aoTocar={() => router.push('/pluggy')}
@@ -197,24 +200,52 @@ function Conta({ rotulo, valor }: { rotulo: string; valor: number }) {
   );
 }
 
+const comoFoi = (valor: number, dia: Dia) => `${formatarReais(valor)} em ${diaCurto(dia)}`;
+
 /** O previsto só vira lançamento quando você confirma, porque a data e o valor podem mudar. */
-function ConfirmarEntrada({ prevista }: { prevista: EntradaDoPeriodo }) {
+function ConfirmarEntrada({ prevista }: { prevista: Prevista }) {
   const repo = useRepositorio();
   const [ocupado, setOcupado] = useState(false);
-  const { entrada, mes, dia, valor, desconto } = prevista;
+  const { entrada, mes, dia, valor, desconto, noBanco, jaLancada } = prevista;
+  const titulo = `${entrada.descricao} de ${diaCurto(dia)} já caiu?`;
 
-  async function confirmar(ajustar: boolean) {
+  async function fazer(tarefa: () => Promise<void>) {
     setOcupado(true);
+    try {
+      await tarefa();
+    } catch (e) {
+      avisar('Não foi possível salvar', mensagemDe(e));
+      setOcupado(false);
+    }
+  }
+  const confirmar = (ajustar: boolean) => fazer(async () => {
     const data = dia < hoje() ? dia : hoje();
     const id = await repo.confirmarEntrada(entrada, mes, data, valor);
     if (ajustar) router.push({ pathname: '/lancamento', params: { id } });
+  });
+
+  if (noBanco) {
+    return (
+      <Cartela>
+        <Linha icone="cash-outline" titulo={titulo}
+          detalhe={`O banco mostra ${comoFoi(noBanco.valor, noBanco.dia)}.${noBanco.valor === valor ? '' : ` O previsto era ${formatarReais(valor)}.`}`} />
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+          <Botao titulo="Conferir" tipo="vazado" aoTocar={() => router.push('/banco')} desativado={ocupado} />
+          <Botao titulo="É este" tipo="vazado" aoTocar={() => void fazer(() => repo.confirmarPeloBanco(entrada, mes, noBanco))} desativado={ocupado} />
+        </View>
+      </Cartela>
+    );
   }
 
   return (
     <Cartela>
-      <Linha icone="cash-outline" titulo={`${entrada.descricao} de ${diaCurto(dia)} já caiu?`}
+      <Linha icone="cash-outline" titulo={titulo}
         detalhe={valor <= 0 ? 'O desconto do convênio cobre todo o valor. Confira as compras lançadas nele.'
           : `${formatarReais(valor)} em ${entrada.meioNome}${desconto > 0 ? `, já sem ${formatarReais(desconto)} do convênio` : ''}`} />
+      {jaLancada ? (
+        <Linha icone="copy-outline" titulo={jaLancada.descricao} detalhe={`Você já lançou ${comoFoi(jaLancada.valor, jaLancada.data)}`}
+          direita={<Botao titulo="É este" tipo="vazado" aoTocar={() => void fazer(() => repo.dizerQueEraEntrada(jaLancada.id, entrada.id, mes))} desativado={ocupado} />} />
+      ) : null}
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
         <Botao titulo="Caiu diferente" tipo="vazado" aoTocar={() => confirmar(true)} desativado={ocupado || valor <= 0} />
         <Botao titulo="Caiu" tipo="vazado" aoTocar={() => confirmar(false)} desativado={ocupado || valor <= 0} />

@@ -2,11 +2,18 @@ import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router'
 import { useState } from 'react';
 import { View } from 'react-native';
 import { partes, type Parte } from '@/dados/panorama';
+import type { Repositorio } from '@/dados/repositorio';
 import { hoje, mesPorExtenso } from '@/dominio/datas';
 import { formatarReais, type Centavos } from '@/dominio/dinheiro';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, CampoDeReais, Cartela, Dinheiro, Linha, Tela, Texto } from '@/ui/basico';
+
+/** Se o app vê o dinheiro que entra em alguma conta. */
+async function temContaLigada(repo: Repositorio): Promise<boolean> {
+  const [contas, meios] = await Promise.all([repo.contasLigadas(), repo.meios()]);
+  return contas.some((c) => meios.some((m) => m.id === c.meioId && m.tipo === 'conta'));
+}
 
 /** Quanto alguém já mandou da sua parte de uma fatura. */
 export default function Acerto() {
@@ -24,6 +31,10 @@ function Formulario({ parte, falta }: { parte: Parte; falta: Centavos }) {
   const repo = useRepositorio();
   const navegacao = useNavigation();
   const { pessoaId, nome, cartao, competencia, recebido, fechada } = parte;
+  const doBanco = useConsulta(async (r) => ({
+    temConta: await temContaLigada(r),
+    veioDoBanco: (await r.partesRecebidas()).some((p) => p.pessoaId === pessoaId && p.meioId === cartao.id && p.competencia === competencia),
+  }), [pessoaId, cartao.id, competencia]);
   const devolver = falta < 0;
   const [valor, setValor] = useState(Math.abs(falta));
   const [ocupado, setOcupado] = useState(false);
@@ -51,7 +62,8 @@ function Formulario({ parte, falta }: { parte: Parte; falta: Centavos }) {
   const devolveu = recebido < 0;
   const apagar = `Apagar o que foi ${devolveu ? 'devolvido' : 'recebido'}`;
   async function desfazer() {
-    if (!(await confirmar(`${apagar}?`, `${formatarReais(Math.abs(recebido))} ${devolveu ? 'para' : 'de'} ${nome} nesta fatura voltam a faltar.`, 'Apagar'))) return;
+    if (!(await confirmar(`${apagar}?`, `${formatarReais(Math.abs(recebido))} ${devolveu ? 'para' : 'de'} ${nome} nesta fatura voltam a faltar.${
+      doBanco?.veioDoBanco ? ' O que veio do banco volta para a lista Do banco, e sai também das outras faturas que pagou.' : ''}`, 'Apagar'))) return;
     await fazer(() => repo.desfazerAcerto(pessoaId, cartao.id, competencia));
   }
 
@@ -76,7 +88,8 @@ function Formulario({ parte, falta }: { parte: Parte; falta: Centavos }) {
           {fechada ? null : <Texto tipo="nota" cor="suave">A fatura ainda está aberta. O que entrar depois aparece aqui como falta.</Texto>}
           {devolver ? null : (
             <Texto tipo="nota" cor="suave">
-              Não lance este dinheiro como receita: esta parte já está fora dos seus gastos, e ele contaria duas vezes. Se já lançou, apague a receita.
+              {doBanco?.temConta ? `Se vier por Pix, não precisa marcar aqui: ele aparece em Do banco. Se o app não perguntar, abra o Pix e diga que é a parte de ${nome}.`
+                : 'Não lance este dinheiro como receita: esta parte já está fora dos seus gastos, e ele contaria duas vezes. Se já lançou, apague a receita.'}
             </Texto>
           )}
         </>
