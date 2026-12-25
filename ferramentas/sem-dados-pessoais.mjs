@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 // Inventados, usados nos testes e nos exemplos. Qualquer outro número válido pode ser de alguém.
 const CPFS_INVENTADOS = ['52998224725', '01234567890'];
-const EMPRESAS_INVENTADAS = ['11222333', '99AB8777', '99888777', '99888666'];
+// A primeira não é inventada: é o número público do Banco do Brasil, que serve de exemplo por começar com zeros.
+const EMPRESAS_DE_EXEMPLO = ['00000000', '11222333', '99AB8777', '99888777', '99888666'];
 const PROJETO_NA_EXPO = '38f6010b-407a-4c28-a8d5-3ff5ab1529a6';
 
 const algarismos = (texto) => texto.replace(/\D/g, '');
@@ -45,11 +46,11 @@ const REGRAS = [
   }],
   ['CNPJ', /(?<![\w.,-])(?:[A-Z\d]{2}\.?[A-Z\d]{3}\.?[A-Z\d]{3}\/[A-Z\d]{4}-?\d{2}|\d{14})(?![\w-])/g, (achado) => {
     const numero = achado.replace(/[^A-Z\d]/g, '');
-    return !EMPRESAS_INVENTADAS.includes(numero.slice(0, 8)) && !repetido(numero) && confere(numero, 2, 9);
+    return !EMPRESAS_DE_EXEMPLO.includes(numero.slice(0, 8)) && !repetido(numero) && confere(numero, 2, 9);
   }],
   ['chave de nota', /(?<!\d)\d{4}(?:[ .]?\d{4}){10}(?!\d)/g, (achado) => {
     const numero = algarismos(achado);
-    return !EMPRESAS_INVENTADAS.includes(numero.slice(6, 14)) && !repetido(numero) && confere(numero, 1, 9);
+    return !EMPRESAS_DE_EXEMPLO.includes(numero.slice(6, 14)) && !repetido(numero) && confere(numero, 1, 9);
   }],
   ['número de cartão', /(?<!\d[ .]?)\d{4}([ -]?)\d{4}\1\d{4}\1\d{4}(?!\.?\d| \d{4})/g, (achado) => {
     const numero = algarismos(achado);
