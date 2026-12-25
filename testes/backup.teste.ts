@@ -38,7 +38,7 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     await repo.guardarChavesDaPluggy({ clientId: 'CLIENTE-VISIVEL', clientSecret: 'SEGREDO-VISIVEL' });
     await repo.criarConexao('0f0f', 'Banco Inventado');
     const doBanco = agrupar(['a', 'b'].map((id) => ({
-      id, tipo: 'gasto' as const, descricao: `LOJA ${id}`, valor: 1250, data: '2026-12-20', compradaEm: null, parcela: 1, parcelas: 1, pendente: false, ramo: null, final: null, motivo: null,
+      id, tipo: 'gasto' as const, descricao: `LOJA ${id}`, valor: 1250, data: '2026-12-20', compradaEm: null, parcela: 1, parcelas: 1, pendente: false, ramo: null, final: null, operacao: null, documento: null, motivo: null,
     })));
     await repo.ligarConta({ contaId: 'conta-1', conexaoId: 1, meioId: cartao, desde: '2026-12-01' });
     await repo.receberDoBanco('conta-1', '2026-11-29', doBanco, '2026-12-22T12:00:00.000Z');

@@ -296,6 +296,34 @@ const MIGRACOES = [
     SELECT id, dia, conexao_id, conta_id, classe, subtipo, situacao, vencimento, nome, liquido_centavos, bruto_centavos, aplicado_centavos, contar
     FROM posicoes_do_banco WHERE COALESCE(liquido_centavos, bruto_centavos) <> 0;
   `,
+  `
+  -- O tipo da operação e quem está do outro lado, para reconhecer quem paga o salário ou manda a parte da fatura.
+  -- Do CPF, só os seis algarismos do meio, como nos comprovantes de Pix.
+  ALTER TABLE compras_do_banco ADD COLUMN operacao TEXT;
+  ALTER TABLE compras_do_banco ADD COLUMN documento TEXT;
+  -- A entrada que era a parte de alguém no cartão: não é receita, e fica de fora.
+  ALTER TABLE compras_do_banco ADD COLUMN parte_de INTEGER REFERENCES pessoas (id) ON DELETE SET NULL;
+
+  -- Quanto dela foi para cada fatura.
+  CREATE TABLE partes_recebidas (
+    compra_id INTEGER NOT NULL REFERENCES compras_do_banco (id) ON DELETE CASCADE,
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    competencia TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL,
+    -- 0: já estava em acertos, registrada à mão, e esta linha só diz de onde veio.
+    somou INTEGER NOT NULL CHECK (somou IN (0, 1)),
+    PRIMARY KEY (compra_id, meio_id, competencia)
+  ) STRICT;
+
+  -- O dia do último valor registrado à mão, para reconhecer o mesmo dinheiro quando ele aparecer no banco. Null: de antes desta versão.
+  ALTER TABLE acertos ADD COLUMN marcado_em TEXT;
+
+  -- O que entra na conta era ignorado. Null traz desde o mesmo dia que as compras. Vazio é de quem já usava o app: a
+  -- próxima busca põe o começo do salário em uso, porque o que veio antes não muda mais nada e viraria uma fila de perguntas.
+  ALTER TABLE pluggy_contas ADD COLUMN entradas_desde TEXT;
+  UPDATE pluggy_contas SET entradas_desde = '';
+  DELETE FROM preferencias WHERE chave = 'busca-do-banco';
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

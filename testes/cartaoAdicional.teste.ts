@@ -34,7 +34,7 @@ const compra = (t: Partial<Transacao> = {}): Transacao => {
   const data = t.data ?? '2026-12-20';
   return {
     id: `t${++codigo}`, tipo: 'gasto', descricao: 'PADARIA DO LARGO', valor: 1250, data, compradaEm: data, parcela: 1, parcelas: 1,
-    pendente: false, ramo: null, final: MEU!, motivo: null, ...t,
+    pendente: false, ramo: null, final: MEU!, operacao: null, documento: null, motivo: null, ...t,
   };
 };
 const manual = (d: Partial<DadosDoLancamento> = {}): DadosDoLancamento => ({

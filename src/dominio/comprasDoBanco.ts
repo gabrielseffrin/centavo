@@ -7,7 +7,7 @@ import { somarDias } from './periodo';
 /** Ficou de fora sozinha: não é gasto, é dinheiro que só mudou de lugar. */
 export type MotivoDeFora = 'fatura' | 'guardado' | 'transferencia';
 /** O que o banco não disse, e a pessoa precisa conferir antes de lançar. */
-export type FaltaConferir = 'moeda' | 'parcelas' | 'dia' | 'pagamento' | 'talvez-fatura' | 'talvez-guardado';
+export type FaltaConferir = 'moeda' | 'parcelas' | 'dia' | 'pagamento' | 'talvez-fatura' | 'talvez-guardado' | 'propria' | 'emprestimo';
 /** `valor`: já lançada, e o banco mudou o valor depois. */
 type Motivo = MotivoDeFora | FaltaConferir | 'valor' | null;
 
@@ -30,6 +30,10 @@ export type Transacao = {
   ramo: string | null;
   /** Os quatro últimos números do cartão usado. O adicional e cada virtual têm os seus. */
   final: string | null;
+  /** Só na conta: o tipo que o Open Finance dá, como PIX ou FOLHA_PAGAMENTO. */
+  operacao: string | null;
+  /** Só na conta: de quem está do outro lado. Do CPF, os seis algarismos do meio. */
+  documento: string | null;
   motivo: Motivo;
 };
 
@@ -45,6 +49,8 @@ export type CompraLida = {
   pendente: boolean;
   ramo: string | null;
   final: string | null;
+  operacao: string | null;
+  documento: string | null;
   motivo: Motivo;
 };
 export type CompraGravada = CompraLida & {
@@ -63,6 +69,8 @@ export type CompraGravada = CompraLida & {
 /** Um lançamento que ainda não está ligado a nenhuma compra do banco. */
 export type Lancado = {
   id: number; meioId: number; tipo: 'gasto' | 'receita'; descricao: string; valor: Centavos; parcelas: number; data: Dia; donoId?: number | null;
+  /** O salário, ou outra entrada fixa, que a pessoa confirmou. */
+  entradaFixaId?: number | null;
 };
 
 export const ficaDeFora = (motivo: Motivo) => motivo === 'fatura' || motivo === 'guardado' || motivo === 'transferencia';
@@ -130,6 +138,8 @@ function juntar(grupo: Transacao[]): CompraLida {
     pendente: grupo.every((t) => t.pendente),
     ramo: emOrdem.find((t) => t.ramo)?.ramo ?? null,
     final: emOrdem.find((t) => t.final)?.final ?? null,
+    operacao: primeira.operacao,
+    documento: primeira.documento,
     motivo: motivos.find(Boolean) ?? (comDia ? null : 'dia'),
   };
 }

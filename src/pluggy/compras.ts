@@ -1,9 +1,13 @@
+import { emAberto, entrouNaConta, lerCandidatos, type Candidato } from '@/dados/entradas';
 import type { CompraDoBanco, DadosDoLancamento, Pessoa, Repositorio } from '@/dados/repositorio';
 import { chaveDoNome, mesmaNoBanco, nomeDaLoja, parecidos, vizinhas, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
+import { diasEntre, hoje } from '@/dominio/datas';
 import { donosDasDevolucoes } from '@/dominio/devolucoes';
 import { formatarReais } from '@/dominio/dinheiro';
+import { entreContasProprias, FOLGA_DO_SALARIO, podeSerSalario } from '@/dominio/entradas';
 import { somarDias } from '@/dominio/periodo';
 import { categoriaDoRamo } from '@/dominio/ramo';
+import { ehEstorno, nomeDaEntrada, quemPagou, sinalDaEntrada } from '@/dominio/textosDoBanco';
 import type { AConferir } from '@/nota/preencher';
 
 export type CompraParaLancar = CompraDoBanco & {
@@ -16,6 +20,9 @@ export type CompraParaLancar = CompraDoBanco & {
   /** Null se o banco não deixou dúvida e nada do que já foi lançado se parece com ela. */
   duvida: string | null;
   parecidos: Lancado[];
+  /** O salário previsto, ou a parte de alguém no cartão. */
+  candidatos: Candidato[];
+  parteDeNome: string | null;
 };
 
 const DUVIDAS: Record<FaltaConferir, string> = {
@@ -25,7 +32,29 @@ const DUVIDAS: Record<FaltaConferir, string> = {
   pagamento: 'Tem o mesmo valor de um pagamento da fatura. Se for ele, deixe de fora.',
   'talvez-fatura': 'Pode ser o pagamento da fatura de um cartão. Se o cartão já está no Centavo, deixe de fora.',
   'talvez-guardado': 'Pode ser dinheiro que você guardou. Se for, deixe de fora.',
+  propria: 'Veio de outra conta sua. Se é o seu salário, toque em Conferir. Se só mudou de lugar, deixe de fora.',
+  emprestimo: 'Parece empréstimo, que você ainda vai pagar. Para não contar como ganho, deixe de fora.',
 };
+/** As mesmas dúvidas, no dinheiro que entrou. */
+const DUVIDAS_DA_ENTRADA: Partial<typeof DUVIDAS> = {
+  'talvez-fatura': 'Pode ser o pagamento de uma fatura que voltou para a conta. Se for, deixe de fora.',
+  'talvez-guardado': 'Pode ser dinheiro seu voltando de um investimento. Se for, deixe de fora.',
+};
+
+/** O nome no banco, já limpo. O dinheiro que entrou vem com outros títulos na frente. */
+export const nomeNoBanco = (c: CompraDoBanco) => (entrouNaConta(c) ? nomeDaEntrada : nomeDaLoja)(c.descricao);
+
+function categoriaDaEntrada({ descricao, operacao }: CompraDoBanco): string {
+  if (sinalDaEntrada(descricao, operacao).salario) return 'Salário';
+  return ehEstorno(descricao) ? 'Estorno' : 'Outras receitas';
+}
+
+function duvidaDosCandidatos(candidatos: Candidato[]): string {
+  const [um, ...outros] = candidatos;
+  if (outros.length > 0) return 'Pode ser um destes. Se for, toque em É este.';
+  return um!.tipo === 'salario' ? `Pode ser ${um!.entrada.descricao}, que o app já espera. Se for, toque em É este.`
+    : `Pode ser a parte de ${um!.nome} no cartão. Se for, toque em É este.`;
+}
 
 function duvidaDaMesma(compra: CompraDoBanco, { outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio = 'outro cartão'): string {
   const outroFinal = compra.final && outra.final && compra.final !== outra.final && outra.meioId === compra.meioId;
@@ -54,38 +83,77 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
   const [compras, nomes, categorias, meios, pessoas] = await Promise.all(
     [repo.comprasDoBanco(), repo.nomesDados(), repo.categorias(), repo.meios(), repo.nomesDasPessoas()]);
   const devolucoes = donosDasDevolucoes(compras);
-  const [chave, loja] = [umaVezPorNome(chaveDoNome), umaVezPorNome(nomeDaLoja)];
-  const conhecidas = new Map([...nomes].reverse().map((n) => [`${n.tipo} ${chave(n.doBanco)}`, n]));
+  const [chave, loja, entrada] = [umaVezPorNome(chaveDoNome), umaVezPorNome(nomeDaLoja), umaVezPorNome(nomeDaEntrada)];
+  /** "PIX RECEBIDO" pode ser de qualquer um: o nome que a pessoa deu ao de ontem não serve para o de hoje. */
+  const comoSeChama = (tipo: string, noCartao: boolean, descricao: string) =>
+    (tipo === 'gasto' || noCartao ? `${tipo} ${chave(descricao)}` : quemPagou(descricao) === '' ? null : `entrada ${chaveDoNome(entrada(descricao))}`);
+  const conhecidas = new Map([...nomes].reverse().map((n) => [comoSeChama(n.tipo, n.noCartao === 1, n.doBanco), n]));
+  conhecidas.delete(null);
   const pertoDe = vizinhas(compras);
   const primeiro = compras.filter((c) => c.situacao === 'nova').at(-1)?.dia;
-  const livres = primeiro ? await repo.lancamentosLivres(somarDias(primeiro, -60)) : [];
+  const [livres, candidatos] = await Promise.all([primeiro ? repo.lancamentosLivres(somarDias(primeiro, -60)) : [], lerCandidatos(repo, compras, hoje())]);
 
   return Promise.all(compras.map(async (compra) => {
-    const conhecida = conhecidas.get(`${compra.tipo} ${chave(compra.descricao)}`);
-    const sugerida = compra.tipo === 'receita' ? 'Estorno' : categoriaDoRamo(compra.ramo);
+    const conhecida = conhecidas.get(comoSeChama(compra.tipo, compra.noCredito, compra.descricao));
+    const sugerida = entrouNaConta(compra) ? categoriaDaEntrada(compra) : compra.tipo === 'receita' ? 'Estorno' : categoriaDoRamo(compra.ramo);
     const dados: DadosDoLancamento = {
       tipo: compra.tipo, valor: compra.motivo === 'moeda' ? 0 : compra.valor, data: compra.dia, meioId: compra.meioId, parcelas: compra.parcelas, ajusteFatura: 0,
-      descricao: conhecida?.descricao ?? loja(compra.descricao),
+      descricao: conhecida?.descricao ?? (entrouNaConta(compra) ? entrada : loja)(compra.descricao),
       categoriaId: conhecida?.categoriaId ?? categorias.find((c) => c.tipo === compra.tipo && c.nome === sugerida)?.id ?? null,
     };
     const daCompra = devolucoes.get(compra.id);
     const seria = (daCompra === undefined ? compra.donoDoFinal : daCompra) ?? null;
     const donoId = compra.lancamentoId ? compra.donoDoLancado : seria;
-    const dono = { donoId, donoNome: pessoas.get(donoId ?? 0) ?? null, sugerido: seria === null ? null : { id: seria, nome: pessoas.get(seria)! } };
+    const dono = { donoId, donoNome: pessoas.get(donoId ?? 0) ?? null, parteDeNome: pessoas.get(compra.parteDe ?? 0) ?? null, sugerido: seria === null ? null : { id: seria, nome: pessoas.get(seria)! } };
+    const podeSer = emAberto(compra) ? candidatos.de(compra) : [];
     if (compra.situacao !== 'nova') {
       const mudou = compra.motivo === 'valor' && compra.valorLancado !== null;
-      return { ...compra, dados, ...dono, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, parecidos: [] };
+      return { ...compra, dados, ...dono, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, parecidos: [], candidatos: podeSer };
     }
     const mesma = mesmaNoBanco(compra, pertoDe(compra));
     const daVersao = mesma?.versao && mesma.outra.lancamentoId ? await repo.lancamento(mesma.outra.lancamentoId) : null;
     const iguais = parecidos(compra, livres);
     if (daVersao && !iguais.some((l) => l.id === daVersao.id)) iguais.unshift(daVersao);
-    const duvida = mesma ? duvidaDaMesma(compra, mesma, meios.find((m) => m.id === mesma.outra.meioId)?.nome)
-      : compra.motivo ? DUVIDAS[compra.motivo as FaltaConferir]
-        : iguais.length > 0 ? 'Pode ser uma que você já lançou. Se for, toque em É esta.' : null;
-    return { ...compra, dados, ...dono, duvida, parecidos: iguais };
+    const confirmado = emAberto(compra) ? salariosConfirmados(compra, livres).filter((l) => !iguais.includes(l)) : [];
+    const motivo = compra.motivo as FaltaConferir | null;
+    const entrou = entrouNaConta(compra);
+    const duvida = (): string | null => {
+      if (mesma) return duvidaDaMesma(compra, mesma, meios.find((m) => m.id === mesma.outra.meioId)?.nome);
+      if (podeSer.length > 0) return duvidaDosCandidatos(podeSer);
+      if (confirmado.length > 0) return `Pode ser ${confirmado[0]!.descricao}, que você já confirmou. Se for, toque em É este, e fica o valor do banco.`;
+      if (motivo && !(motivo === 'propria' && iguais.length > 0)) return (entrou && DUVIDAS_DA_ENTRADA[motivo]) || DUVIDAS[motivo];
+      return iguais.length > 0 ? `Pode ser ${entrou ? 'um' : 'uma'} que você já lançou. Se for, toque em ${entrou ? 'É este' : 'É esta'}.` : null;
+    };
+    return { ...compra, dados, ...dono, duvida: duvida(), parecidos: [...confirmado, ...iguais], candidatos: podeSer };
   }));
 }
+
+/** O salário que a pessoa confirmou à mão com outro valor, ou em outra conta, antes de o banco mostrar. */
+function salariosConfirmados(compra: CompraDoBanco, livres: Lancado[]): Lancado[] {
+  const { salario } = sinalDaEntrada(compra.descricao, compra.operacao);
+  return livres.filter((l) => l.entradaFixaId && Math.abs(diasEntre(l.data, compra.dia)) <= FOLGA_DO_SALARIO && podeSerSalario(compra.valor, l.valor, salario)).slice(0, 2);
+}
+
+/**
+ * Depois de ler todas as contas: o dinheiro que só passou de uma para outra fica de fora dos dois lados. O que veio de uma
+ * conta da pessoa que o app não vê também, a não ser que possa ser o salário, que às vezes chega assim.
+ */
+export async function separarTransferencias(repo: Repositorio): Promise<void> {
+  // A que o banco tirou da lista não explica mais nada: quem ficou no lugar dela é a que veio depois.
+  const compras = (await repo.comprasDoBanco()).filter((c) => !c.sumiu && c.parteDe === null);
+  const pares = entreContasProprias(compras);
+  const sozinhas = compras.filter((c) => c.situacao === 'nova' && c.motivo === 'propria' && !pares.has(c.id));
+  const temSalario = sozinhas.length > 0 && (await repo.entradasFixas()).some((e) => e.meioTipo !== 'vale');
+  const candidatos = temSalario ? await lerCandidatos(repo, compras, hoje()) : null;
+  const livres = temSalario ? await repo.lancamentosLivres(somarDias(sozinhas.at(-1)!.dia, -FOLGA_DO_SALARIO)) : [];
+  const podeFicar = sozinhas.filter((c) => candidatos && candidatos.de(c).length === 0 && salariosConfirmados(c, livres).length === 0);
+  const deFora = compras.filter((c) => c.situacao === 'nova' && (pares.has(c.id) || podeFicar.includes(c)));
+  if (deFora.length > 0) await repo.marcarTransferencias(deFora.map((c) => c.id));
+}
+
+/** A pessoa disse, no lançamento, que a entrada é a parte de alguém: o que ela pode ser no acerto. */
+export const comoParteDe = async (repo: Repositorio, compra: CompraDoBanco, pessoaId: number): Promise<Candidato[]> =>
+  (await lerCandidatos(repo, await repo.comprasDoBanco(), hoje())).daPessoa(compra, pessoaId);
 
 /** O que a pessoa precisa olhar no lançamento, campo a campo. */
 export const conferirDaCompra = ({ motivo, valor }: CompraDoBanco): AConferir => ({

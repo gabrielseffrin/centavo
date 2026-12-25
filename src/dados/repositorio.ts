@@ -4,6 +4,7 @@ import {
 import { competenciaDoDia, diaCompleto, diasEntre, hoje, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
 import { donosDasDevolucoes } from '@/dominio/devolucoes';
 import { dividirEmParcelas, type Centavos } from '@/dominio/dinheiro';
+import { ligarSalarios, type Destino } from '@/dominio/entradas';
 import { datasDaFatura, faturaDaCompra, type Ciclo } from '@/dominio/fatura';
 import type { DadosDoRegistro, Registro, TipoDeInvestimento } from '@/dominio/investimento';
 import { semAcento } from '@/dominio/nota/palavras';
@@ -55,6 +56,8 @@ export type FinalDoCartao = { final: string; compras: number; ultimoDia: Dia; ex
 /** O que as compras de uma pessoa somam em uma fatura, e o que ela já mandou. */
 export type ParteDaFatura = {
   pessoaId: number; nome: string; pessoaDesde: Dia; cartao: Cartao; competencia: Competencia; valor: Centavos; recebido: Centavos;
+  /** O dia do último valor registrado à mão. */
+  marcadoEm: Dia | null;
 };
 
 /** O que só a foto do papel traz, e que fica gravado com o lançamento. `loja` é o nome lido, que a pessoa pode ter trocado. */
@@ -114,7 +117,11 @@ export type PosicoesRecebidas = {
 };
 
 /** Uma conta do banco e onde ela entra no app. `lidaEm` é o momento dos dados que já foram lidos até o fim. */
-export type ContaLigada = { contaId: string; conexaoId: number; meioId: number; desde: Dia; lidaEm: string | null };
+export type ContaLigada = {
+  contaId: string; conexaoId: number; meioId: number; desde: Dia; lidaEm: string | null;
+  /** Só na conta: o que entrou antes deste dia não vem. Null é o mesmo que `desde`, e vazio é de quem ainda não tem esse dia. */
+  entradasDesde: Dia | null;
+};
 export type CompraDoBanco = CompraGravada & {
   lancamentoId: number | null;
   /** O valor desse lançamento, que a pessoa pode ter mudado. */
@@ -128,6 +135,10 @@ export type CompraDoBanco = CompraGravada & {
   tratadaEm: Dia | null;
   /** Falso quando a pessoa já tinha lançado, e a compra só foi ligada. */
   lancadaDaqui: boolean;
+  /** Não é receita: é a parte que esta pessoa mandou da fatura. */
+  parteDe: number | null;
+  /** O banco parou de mostrar. Pode ter mandado de novo, com outro código ou outro dia. */
+  sumiu: boolean;
 };
 
 export type EntradaRecebida = Recebido & { entradaId: number; lancamentoId: number; valor: Centavos };
@@ -240,15 +251,17 @@ const jaEncerrou = (mes: Competencia, salario: RegraDePagamento) => diaDoPagamen
 /** O que ainda não está ligado a uma compra do banco. Vale e convênio não passam por ele. */
 const selectLivres = (ligacao = '') => `
   SELECT l.id, l.meio_id AS meioId, l.tipo, l.descricao, l.valor_centavos AS valor, l.quantidade_parcelas AS parcelas, l.data,
-         l.pessoa_id AS donoId
+         l.pessoa_id AS donoId, l.entrada_fixa_id AS entradaFixaId
   FROM lancamentos l JOIN meios m ON m.id = l.meio_id
-  WHERE m.modalidade IS NULL AND l.entrada_fixa_id IS NULL
+  WHERE m.modalidade IS NULL
     AND NOT EXISTS (SELECT 1 FROM compras_do_banco c WHERE c.lancamento_id = l.id ${ligacao})`;
 
 /** A preferência com o resultado da última busca no banco. */
 export const BUSCA_DO_BANCO = 'busca-do-banco';
 
 const ULTIMO_CONVENIO = `SELECT * FROM meios WHERE modalidade = 'convenio' ORDER BY arquivado, id DESC LIMIT 1`;
+
+export const MUDOU_NO_BANCO = 'O banco mudou este movimento. Volte à lista e abra de novo.';
 
 const sim = (valor: number | null) => (valor === null ? null : valor === 1);
 
@@ -476,31 +489,34 @@ export class Repositorio {
   /** Inclui os cartões arquivados: as parcelas que faltam continuam caindo. */
   async partesDasFaturas(): Promise<ParteDaFatura[]> {
     const linhas = await this.banco.getAllAsync<LinhaDeMeio & Omit<ParteDaFatura, 'cartao' | 'nome'> & { nomeDaPessoa: string }>(
-      `SELECT m.*, s.pessoaId, pe.nome AS nomeDaPessoa, pe.criado_em AS pessoaDesde, s.competencia, SUM(s.valor) AS valor, SUM(s.recebido) AS recebido
-       FROM (SELECT l.pessoa_id AS pessoaId, l.meio_id AS meioId, p.competencia, ${VALOR_COM_SINAL} AS valor, 0 AS recebido
+      `SELECT m.*, s.pessoaId, pe.nome AS nomeDaPessoa, pe.criado_em AS pessoaDesde, s.competencia, SUM(s.valor) AS valor, SUM(s.recebido) AS recebido, MAX(s.marcadoEm) AS marcadoEm
+       FROM (SELECT l.pessoa_id AS pessoaId, l.meio_id AS meioId, p.competencia, ${VALOR_COM_SINAL} AS valor, 0 AS recebido, NULL AS marcadoEm
              FROM lancamentos l JOIN parcelas p ON p.lancamento_id = l.id WHERE l.pessoa_id IS NOT NULL
              UNION ALL
-             SELECT pessoa_id, meio_id, competencia, 0, valor_centavos FROM acertos) s
+             SELECT pessoa_id, meio_id, competencia, 0, valor_centavos, marcado_em FROM acertos) s
        JOIN pessoas pe ON pe.id = s.pessoaId JOIN meios m ON m.id = s.meioId
        WHERE m.tipo = 'credito'
        GROUP BY s.pessoaId, s.meioId, s.competencia
        ORDER BY s.competencia, pe.nome COLLATE NOCASE, m.nome`, []);
-    return linhas.map(({ pessoaId, nomeDaPessoa, pessoaDesde, competencia, valor, recebido, ...meio }) =>
-      ({ pessoaId, nome: nomeDaPessoa, pessoaDesde, cartao: paraMeio(meio) as Cartao, competencia, valor, recebido }));
+    return linhas.map(({ pessoaId, nomeDaPessoa, pessoaDesde, competencia, valor, recebido, marcadoEm, ...meio }) =>
+      ({ pessoaId, nome: nomeDaPessoa, pessoaDesde, cartao: paraMeio(meio) as Cartao, competencia, valor, recebido, marcadoEm }));
   }
 
   /** Soma ao que ela já tinha mandado desta fatura. */
   registrarAcerto(pessoaId: number, meioId: number, competencia: Competencia, valor: Centavos): Promise<void> {
     return this.escrever(async (banco) => {
-      await banco.runAsync(
-        `INSERT INTO acertos (pessoa_id, meio_id, competencia, valor_centavos) VALUES (?, ?, ?, ?)
-         ON CONFLICT (pessoa_id, meio_id, competencia) DO UPDATE SET valor_centavos = valor_centavos + excluded.valor_centavos`,
-        [pessoaId, meioId, competencia, valor]);
+      await somarAcerto(banco, pessoaId, meioId, competencia, valor);
+      await banco.runAsync('UPDATE acertos SET marcado_em = ? WHERE pessoa_id = ? AND meio_id = ? AND competencia = ?', [hoje(), pessoaId, meioId, competencia]);
     });
   }
 
+  /** As entradas do banco que pagaram esta parte voltam para a lista, e as outras faturas que elas também pagavam voltam a faltar. */
   desfazerAcerto(pessoaId: number, meioId: number, competencia: Competencia): Promise<void> {
     return this.escrever(async (banco) => {
+      const entradas = await banco.getAllAsync<{ id: number }>(
+        `SELECT r.compra_id AS id FROM partes_recebidas r JOIN compras_do_banco c ON c.id = r.compra_id
+         WHERE c.parte_de = ? AND r.meio_id = ? AND r.competencia = ?`, [pessoaId, meioId, competencia]);
+      for (const { id } of entradas) await devolverParte(banco, id);
       await banco.runAsync('DELETE FROM acertos WHERE pessoa_id = ? AND meio_id = ? AND competencia = ?', [pessoaId, meioId, competencia]);
     });
   }
@@ -754,7 +770,11 @@ export class Repositorio {
     return this.escrever(async (banco) => {
       // Volta para a lista das tratadas há pouco: quem apagou por engano a encontra lá.
       await banco.runAsync('UPDATE compras_do_banco SET tratada_em = ? WHERE lancamento_id = ?', [hoje(), id]);
+      const convenios = await banco.getAllAsync<{ id: number }>(
+        'SELECT m.id FROM meios m JOIN lancamentos l ON l.entrada_fixa_id = m.desconto_entrada_id WHERE l.id = ?', [id]);
       await banco.runAsync('DELETE FROM lancamentos WHERE id = ?', [id]);
+      // Sem o salário, a compra que passou para o próximo por ele ter caído antes volta para o mês dela.
+      for (const convenio of convenios) await this.refazerDescontos(banco, convenio.id);
       await aplicarDonos(banco);
     });
   }
@@ -957,14 +977,49 @@ export class Repositorio {
   /** Transforma a previsão de um mês em lançamento. O índice único impede confirmar duas vezes. */
   confirmarEntrada(entrada: EntradaFixa, mes: Competencia, data: Dia, valor: Centavos = entrada.valor): Promise<number> {
     return this.escrever(async (banco) => {
-      const categoria = await banco.getFirstAsync<{ id: number }>(
-        `SELECT id FROM categorias WHERE tipo = 'receita' ORDER BY nome = ? DESC, id LIMIT 1`,
-        [entrada.meioTipo === 'vale' ? 'Outras receitas' : 'Salário']);
-      return this.inserirLancamento(banco, {
-        tipo: 'receita', descricao: entrada.descricao, valor, data, meioId: entrada.meioId,
-        categoriaId: categoria?.id ?? null, parcelas: 1, ajusteFatura: 0,
-      }, { entradaId: entrada.id, mes });
+      const id = await this.inserirEntrada(banco, entrada, mes, data, valor);
+      await this.acertarLigacoes(banco);
+      return id;
     });
+  }
+
+  /** O salário que o banco mostrou: valem o dia, o valor e a conta dele. */
+  confirmarPeloBanco(entrada: EntradaFixa, mes: Competencia, aoAbrir: { id: number; valor: Centavos }): Promise<void> {
+    return this.escrever(async (banco) => {
+      const { id: compraId, dia, valor, meioId } = await lerEntradaAberta(banco, aoAbrir);
+      const id = await this.inserirEntrada(banco, { ...entrada, meioId }, mes, dia, valor);
+      await banco.runAsync(`UPDATE lancamentos SET origem = 'importacao' WHERE id = ?`, [id]);
+      await marcarLancada(banco, compraId, id);
+      // Pode ter caído antes do dia previsto, e o que foi comprado no convênio depois disso é do próximo.
+      await this.passarParaOProximoSalario(banco, id);
+    });
+  }
+
+  /** A receita que a pessoa já tinha lançado era o salário deste mês. */
+  dizerQueEraEntrada(lancamentoId: number, entradaId: number, mes: Competencia): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync(
+        `UPDATE lancamentos SET entrada_fixa_id = ?, entrada_fixa_mes = ? WHERE id = ? AND tipo = 'receita' AND entrada_fixa_id IS NULL`, [entradaId, mes, lancamentoId]);
+      await this.passarParaOProximoSalario(banco, lancamentoId);
+    });
+  }
+
+  /** O que entrou em contas e não é o salário nem outra entrada fixa. */
+  receitasAvulsas(de: Dia, ate: Dia): Promise<Lancado[]> {
+    return this.banco.getAllAsync(
+      `SELECT l.id, l.meio_id AS meioId, l.tipo, l.descricao, l.valor_centavos AS valor, 1 AS parcelas, l.data
+       FROM lancamentos l JOIN meios m ON m.id = l.meio_id
+       WHERE l.tipo = 'receita' AND l.entrada_fixa_id IS NULL AND m.tipo <> 'credito' AND m.modalidade IS NULL AND l.data BETWEEN ? AND ? ORDER BY l.data`, [de, ate]);
+  }
+
+  private async inserirEntrada(banco: Banco, entrada: EntradaFixa, mes: Competencia, data: Dia, valor: Centavos): Promise<number> {
+    const categoria = await banco.getFirstAsync<{ id: number }>(
+      `SELECT id FROM categorias WHERE tipo = 'receita' ORDER BY nome = ? DESC, id LIMIT 1`,
+      [entrada.meioTipo === 'vale' ? 'Outras receitas' : 'Salário']);
+    return this.inserirLancamento(banco, {
+      tipo: 'receita', descricao: entrada.descricao, valor, data, meioId: entrada.meioId,
+      categoriaId: categoria?.id ?? null, parcelas: 1, ajusteFatura: 0,
+    }, { entradaId: entrada.id, mes });
   }
 
   // Investimentos
@@ -1225,19 +1280,24 @@ export class Repositorio {
 
   contasLigadas(): Promise<ContaLigada[]> {
     return this.banco.getAllAsync(
-      'SELECT conta_id AS contaId, conexao_id AS conexaoId, meio_id AS meioId, desde, lida_em AS lidaEm FROM pluggy_contas ORDER BY rowid', []);
+      `SELECT conta_id AS contaId, conexao_id AS conexaoId, meio_id AS meioId, desde, lida_em AS lidaEm, entradas_desde AS entradasDesde
+       FROM pluggy_contas ORDER BY rowid`, []);
   }
 
   /**
    * Serve também para trocar o meio ou o dia: o que ainda não foi tratado vem de novo do banco. `noLugarDe` é a mesma conta
    * com o código antigo: solta antes, o que já foi tratado nela é reconhecido na nova.
    */
-  ligarConta({ contaId, conexaoId, meioId, desde }: Omit<ContaLigada, 'lidaEm'>, noLugarDe: string | null = null): Promise<void> {
+  ligarConta({ contaId, conexaoId, meioId, desde }: Omit<ContaLigada, 'lidaEm' | 'entradasDesde'>, noLugarDe: string | null = null): Promise<void> {
     return this.escrever(async (banco) => {
+      // Pedir um dia anterior traz também as entradas de lá. Trocar só o código ou o meio não pode desenterrar as antigas.
+      const antes = await banco.getFirstAsync<{ entradasDesde: Dia | null }>(
+        'SELECT entradas_desde AS entradasDesde FROM pluggy_contas WHERE conta_id IN (?, ?) AND desde <= ?', [contaId, noLugarDe, desde]);
       await banco.runAsync('DELETE FROM pluggy_contas WHERE conta_id IN (?, ?)', [contaId, noLugarDe]);
       await this.descartarNovas(banco);
       await banco.runAsync('UPDATE compras_do_banco SET meio_id = ? WHERE conta_id = ?', [meioId, contaId]);
-      await banco.runAsync('INSERT INTO pluggy_contas (conta_id, conexao_id, meio_id, desde) VALUES (?, ?, ?, ?)', [contaId, conexaoId, meioId, desde]);
+      await banco.runAsync('INSERT INTO pluggy_contas (conta_id, conexao_id, meio_id, desde, entradas_desde) VALUES (?, ?, ?, ?, ?)',
+        [contaId, conexaoId, meioId, desde, antes?.entradasDesde ?? null]);
     });
   }
 
@@ -1271,7 +1331,7 @@ export class Repositorio {
    * `vindas` é tudo o que o banco tem na conta de `inicio` em diante. O que a pessoa já decidiu não muda; o que ela
    * ainda não viu fica igual ao que o banco diz agora.
    */
-  receberDoBanco(contaId: string, inicio: Dia, vindas: CompraLida[], lidaEm: string | null): Promise<void> {
+  receberDoBanco(contaId: string, inicio: Dia, vindas: CompraLida[], lidaEm: string | null, entradasDesde: Dia | null = null): Promise<void> {
     return this.escrever(async (banco) => {
       const contas = await banco.getAllAsync<{ id: string; meioId: number; desde: Dia; lidaEm: string | null }>(
         'SELECT conta_id AS id, meio_id AS meioId, desde, lida_em AS lidaEm FROM pluggy_contas', []);
@@ -1294,10 +1354,10 @@ export class Repositorio {
       for (const { id, situacao } of gravadas.filter((g) => !vistas.has(g.id) && g.dia >= inicio)) {
         await banco.runAsync(situacao === 'nova' ? 'DELETE FROM compras_do_banco WHERE id = ?' : 'UPDATE compras_do_banco SET sumiu = 1 WHERE id = ?', [id]);
       }
-      await banco.runAsync('UPDATE pluggy_contas SET lida_em = ? WHERE conta_id = ?', [lidaEm, contaId]);
+      await banco.runAsync('UPDATE pluggy_contas SET lida_em = ?, entradas_desde = ? WHERE conta_id = ?', [lidaEm, entradasDesde, contaId]);
       await banco.runAsync(
         `UPDATE compras_do_banco AS c SET motivo = 'pagamento'
-         WHERE situacao = 'nova' AND motivo IS NULL AND meio_id IN (SELECT id FROM meios WHERE tipo = 'conta')
+         WHERE situacao = 'nova' AND motivo IS NULL AND tipo = 'gasto' AND meio_id IN (SELECT id FROM meios WHERE tipo = 'conta')
            AND EXISTS (SELECT 1 FROM compras_do_banco p JOIN meios m ON m.id = p.meio_id
              WHERE m.tipo = 'credito' AND p.motivo = 'fatura' AND p.valor_centavos = c.valor_centavos AND abs(julianday(p.dia) - julianday(c.dia)) <= 3)`, []);
       await this.acertarLigacoes(banco);
@@ -1318,22 +1378,24 @@ export class Repositorio {
     const semLancamento = (await lerCompras(banco, 'WHERE c.lancamento_id IS NULL')).filter((c) => !descartada(c));
     if (!semLancamento.some((c) => c.situacao === 'nova')) return;
     const livres = await banco.getAllAsync<Lancado>(`${selectLivres()} ORDER BY l.id`, []);
-    for (const [compra, lancamento] of ligarIguais(semLancamento, livres)) await marcarLancada(banco, compra, lancamento);
+    const ligadas = ligarIguais(semLancamento, livres);
+    const salarios = ligarSalarios(semLancamento.filter((c) => !ligadas.has(c.id)), livres.filter((l) => ![...ligadas.values()].includes(l.id)));
+    for (const [compra, lancamento] of [...ligadas, ...salarios]) await marcarLancada(banco, compra, lancamento);
   }
 
   /** Os nomes e as categorias que a pessoa deu ao que o banco chama de outro jeito, do mais recente ao mais antigo. */
-  nomesDados(): Promise<{ doBanco: string; descricao: string; categoriaId: number | null; tipo: TipoDeLancamento }[]> {
+  nomesDados(): Promise<{ doBanco: string; noCartao: number; descricao: string; categoriaId: number | null; tipo: TipoDeLancamento }[]> {
     return this.banco.getAllAsync(
-      `SELECT c.descricao AS doBanco, l.descricao, l.categoria_id AS categoriaId, l.tipo
-       FROM compras_do_banco c JOIN lancamentos l ON l.id = c.lancamento_id ORDER BY l.id DESC`, []);
+      `SELECT c.descricao AS doBanco, m.tipo = 'credito' AS noCartao, l.descricao, l.categoria_id AS categoriaId, l.tipo
+       FROM compras_do_banco c JOIN lancamentos l ON l.id = c.lancamento_id JOIN meios m ON m.id = c.meio_id ORDER BY l.id DESC`, []);
   }
 
   /** `aoAbrir` é a compra como a tela a mostrou: se o banco ou a pessoa mudou algo desde então, ela precisa ver antes. */
   lancarCompra(aoAbrir: CompraDoBanco, dados: DadosDoLancamento): Promise<void> {
     return this.escrever(async (banco) => {
       const [compra] = await lerCompras(banco, 'WHERE c.id = ?', [aoAbrir.id]);
-      if (!compra || (['lancamentoId', 'parcelas', 'dia'] as const).some((c) => compra[c] !== aoAbrir[c]) || !mesmoValor(compra.valor, aoAbrir.valor, compra.parcelas)) {
-        throw new Error('Esta compra mudou enquanto a tela estava aberta. Volte à lista e abra de novo.');
+      if (!compra || compra.parteDe !== null || (['lancamentoId', 'parcelas', 'dia'] as const).some((c) => compra[c] !== aoAbrir[c]) || !mesmoValor(compra.valor, aoAbrir.valor, compra.parcelas)) {
+        throw new Error(MUDOU_NO_BANCO);
       }
       await this.lembrarDaPergunta(banco, compra);
       await this.inserirDoBanco(banco, compra.id, dados);
@@ -1363,6 +1425,7 @@ export class Repositorio {
       const [compra] = await lerCompras(banco, 'WHERE c.id = ?', [compraId]);
       const antes = await banco.getFirstAsync<Lancamento>(`${SELECT_LANCAMENTO} WHERE l.id = ?`, [lancamentoId]);
       if (!compra || !antes) throw new Error('Este lançamento não existe mais.');
+      if (compra.parteDe !== null) throw new Error(MUDOU_NO_BANCO);
       const { meioId, parcelas } = compra;
       // A versão pendente não corrige o valor final, que já está no lançamento.
       const jaCobrada = compra.pendente && (await lerCompras(banco, 'WHERE c.lancamento_id = ? AND c.pendente = 0', [lancamentoId])).length > 0;
@@ -1393,6 +1456,41 @@ export class Repositorio {
     });
   }
 
+  /** O dinheiro só passou de uma conta da pessoa para outra. */
+  marcarTransferencias(compras: number[]): Promise<void> {
+    return this.escrever(async (banco) => {
+      for (const id of compras) {
+        await banco.runAsync(`UPDATE compras_do_banco SET situacao = 'fora', motivo = 'transferencia', tratada_em = ? WHERE id = ? AND situacao = 'nova'`, [hoje(), id]);
+      }
+    });
+  }
+
+  /** Quanto de cada entrada foi para cada fatura. Uma que o banco parou de mostrar não conta: ela volta com outro código. */
+  partesRecebidas(): Promise<(Destino & { pessoaId: number })[]> {
+    return this.banco.getAllAsync(
+      `SELECT c.parte_de AS pessoaId, r.meio_id AS meioId, r.competencia, r.valor_centavos AS valor
+       FROM partes_recebidas r JOIN compras_do_banco c ON c.id = r.compra_id WHERE c.parte_de IS NOT NULL AND c.sumiu = 0`, []);
+  }
+
+  /** A parte que alguém mandou da fatura. `jaMarcado`: a pessoa já tinha registrado à mão, e aqui só se diz de onde veio. */
+  receberParte(aoAbrir: { id: number; valor: Centavos }, pessoaId: number, destinos: Destino[], jaMarcado: boolean): Promise<void> {
+    return this.escrever(async (banco) => {
+      const { id } = await lerEntradaAberta(banco, aoAbrir);
+      const trocada = jaMarcado && await assumirParte(banco, id, pessoaId, aoAbrir.valor);
+      for (const { meioId, competencia, valor } of trocada ? [] : destinos) {
+        await banco.runAsync('INSERT INTO partes_recebidas (compra_id, meio_id, competencia, valor_centavos, somou) VALUES (?, ?, ?, ?, ?)',
+          [id, meioId, competencia, valor, Number(!jaMarcado)]);
+        if (!jaMarcado) await somarAcerto(banco, pessoaId, meioId, competencia, valor);
+      }
+      await banco.runAsync(`UPDATE compras_do_banco SET situacao = 'fora', parte_de = ?, tratada_em = ? WHERE id = ?`, [pessoaId, hoje(), id]);
+    });
+  }
+
+  /** Não era a parte de ninguém: volta a faltar, e a entrada volta para a lista. */
+  desfazerParte(compraId: number): Promise<void> {
+    return this.escrever((banco) => devolverParte(banco, compraId));
+  }
+
   // Preferências
 
   async preferencia(chave: string): Promise<string | null> {
@@ -1411,31 +1509,31 @@ async function gravarPreferencia(banco: Banco, chave: string, valor: string): Pr
 }
 
 async function lerCompras(banco: Banco, onde = '', valores: (string | number)[] = []): Promise<CompraDoBanco[]> {
-  type Linha = Omit<CompraDoBanco, 'ids' | 'lancadaDaqui' | 'pendente' | 'contaLigada' | 'noCredito' | 'donoDoFinal' | 'donoEscolhido'> & {
-    ids: string | null; origem: string | null; pendente: number; contaLigada: number; noCredito: number;
+  type Linha = Omit<CompraDoBanco, 'ids' | 'lancadaDaqui' | 'pendente' | 'contaLigada' | 'noCredito' | 'donoDoFinal' | 'donoEscolhido' | 'sumiu'> & {
+    ids: string | null; origem: string | null; pendente: number; sumiu: number; contaLigada: number; noCredito: number;
     respondido: number; donoDoFinal: number | null; donoEscolhido: number | null;
   };
   const linhas = await banco.getAllAsync<Linha>(
     `SELECT c.id, c.conta_id AS contaId, c.meio_id AS meioId, c.tipo, c.descricao, c.valor_centavos AS valor, c.parcelas, c.dia, c.pendente, c.ramo,
-            c.final, d.final IS NOT NULL AS respondido, d.pessoa_id AS donoDoFinal, l.pessoa_id AS donoDoLancado, l.pessoa_escolhida AS donoEscolhido,
-            c.motivo, c.situacao, c.tratada_em AS tratadaEm, c.respondida_com AS respondidaCom,
+            c.final, c.operacao, c.documento, c.parte_de AS parteDe, d.final IS NOT NULL AS respondido, d.pessoa_id AS donoDoFinal, l.pessoa_id AS donoDoLancado, l.pessoa_escolhida AS donoEscolhido,
+            c.motivo, c.situacao, c.sumiu, c.tratada_em AS tratadaEm, c.respondida_com AS respondidaCom,
             c.lancamento_id AS lancamentoId, l.origem, l.valor_centavos AS valorLancado, l.meio_id AS meioDoLancado, m.tipo = 'credito' AS noCredito,
             EXISTS (SELECT 1 FROM pluggy_contas WHERE conta_id = c.conta_id) AS contaLigada,
             (SELECT group_concat(id) FROM transacoes_do_banco WHERE compra_id = c.id) AS ids
      FROM compras_do_banco c JOIN meios m ON m.id = c.meio_id LEFT JOIN lancamentos l ON l.id = c.lancamento_id
        LEFT JOIN donos_dos_finais d ON d.meio_id = c.meio_id AND d.final = c.final
      ${onde} ORDER BY c.dia DESC, c.id`, valores);
-  return linhas.map(({ ids, origem, pendente, contaLigada, noCredito, respondido, donoDoFinal, donoEscolhido, ...l }) => ({
-    ...l, ...(respondido ? { donoDoFinal } : {}), donoEscolhido: donoEscolhido === 1, pendente: pendente === 1, contaLigada: contaLigada === 1,
+  return linhas.map(({ ids, origem, pendente, sumiu, contaLigada, noCredito, respondido, donoDoFinal, donoEscolhido, ...l }) => ({
+    ...l, ...(respondido ? { donoDoFinal } : {}), donoEscolhido: donoEscolhido === 1, pendente: pendente === 1, sumiu: sumiu === 1, contaLigada: contaLigada === 1,
     noCredito: noCredito === 1, ids: ids?.split(',') ?? [], lancadaDaqui: origem === 'importacao',
   }));
 }
 
 async function inserirCompra(banco: Banco, c: CompraLida, contaId: string, meioId: number): Promise<number> {
   const { lastInsertRowId } = await banco.runAsync(
-    `INSERT INTO compras_do_banco (conta_id, meio_id, tipo, descricao, valor_centavos, parcelas, dia, pendente, ramo, final, motivo, situacao, tratada_em)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [contaId, meioId, c.tipo, c.descricao, c.valor, c.parcelas, c.dia, Number(c.pendente), c.ramo, c.final, c.motivo,
+    `INSERT INTO compras_do_banco (conta_id, meio_id, tipo, descricao, valor_centavos, parcelas, dia, pendente, ramo, final, operacao, documento, motivo, situacao, tratada_em)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [contaId, meioId, c.tipo, c.descricao, c.valor, c.parcelas, c.dia, Number(c.pendente), c.ramo, c.final, c.operacao, c.documento, c.motivo,
       ...(ficaDeFora(c.motivo) ? ['fora', hoje()] : ['nova', null])]);
   return lastInsertRowId;
 }
@@ -1449,9 +1547,9 @@ async function atualizarCompra(banco: Banco, antes: CompraDoBanco, agora: Compra
   const saiu = nova && ficaDeFora(agora.motivo);
   await banco.runAsync(
     `UPDATE compras_do_banco SET conta_id = ?, descricao = ?, valor_centavos = ?, parcelas = ?, dia = ?, pendente = ?, ramo = ?,
-       final = COALESCE(?, final), motivo = ?, situacao = ?, tratada_em = ?, sumiu = 0
+       final = COALESCE(?, final), operacao = COALESCE(?, operacao), documento = COALESCE(?, documento), motivo = ?, situacao = ?, tratada_em = ?, sumiu = 0
      WHERE id = ?`,
-    [contaId, agora.descricao, agora.valor, agora.parcelas, esqueceuODia ? antes.dia : agora.dia, Number(agora.pendente), agora.ramo, final,
+    [contaId, agora.descricao, agora.valor, agora.parcelas, esqueceuODia ? antes.dia : agora.dia, Number(agora.pendente), agora.ramo, final, agora.operacao, agora.documento,
       !nova ? motivoDaTratada(antes, agora) : esqueceuODia ? antes.motivo : agora.motivo,
       saiu ? 'fora' : antes.situacao, saiu ? hoje() : antes.tratadaEm, antes.id]);
 }
@@ -1506,6 +1604,51 @@ async function aplicarDonosDasDevolucoes(banco: Banco): Promise<void> {
     const dono = donos.get(compraId);
     if (dono !== undefined && dono !== donoId) await banco.runAsync('UPDATE lancamentos SET pessoa_id = ? WHERE id = ?', [dono, id]);
   }
+}
+
+async function somarAcerto(banco: Banco, pessoaId: number, meioId: number, competencia: Competencia, valor: Centavos): Promise<void> {
+  await banco.runAsync(
+    `INSERT INTO acertos (pessoa_id, meio_id, competencia, valor_centavos) VALUES (?, ?, ?, ?)
+     ON CONFLICT (pessoa_id, meio_id, competencia) DO UPDATE SET valor_centavos = valor_centavos + excluded.valor_centavos`,
+    [pessoaId, meioId, competencia, valor]);
+}
+
+/** Sai de todas as faturas que ela pagou, e só o que ela somou: o registrado à mão fica. */
+async function devolverParte(banco: Banco, compraId: number): Promise<void> {
+  const somadas = await banco.getAllAsync<Destino & { pessoaId: number }>(
+    `SELECT c.parte_de AS pessoaId, r.meio_id AS meioId, r.competencia, r.valor_centavos AS valor
+     FROM partes_recebidas r JOIN compras_do_banco c ON c.id = r.compra_id WHERE r.compra_id = ? AND r.somou = 1 AND c.parte_de IS NOT NULL`, [compraId]);
+  for (const { pessoaId, meioId, competencia, valor } of somadas) await somarAcerto(banco, pessoaId, meioId, competencia, -valor);
+  await banco.runAsync('DELETE FROM acertos WHERE valor_centavos = 0', []);
+  await banco.runAsync('DELETE FROM partes_recebidas WHERE compra_id = ?', [compraId]);
+  await banco.runAsync(
+    `UPDATE compras_do_banco SET parte_de = NULL, situacao = 'nova', tratada_em = NULL
+     WHERE id = ?1 AND parte_de IS NOT NULL AND (motivo IS NULL OR motivo NOT IN ('fatura', 'guardado', 'transferencia'))`, [compraId]);
+  // A que o app já deixava de fora continua fora.
+  await banco.runAsync('UPDATE compras_do_banco SET parte_de = NULL WHERE id = ?', [compraId]);
+  await banco.runAsync('DELETE FROM compras_do_banco WHERE id = ? AND lancamento_id IS NULL AND sumiu = 1', [compraId]);
+}
+
+/** O banco tirou uma entrada que já era a parte de alguém e a mandou de novo: a nova fica no lugar dela, com o que ela somou. */
+async function assumirParte(banco: Banco, compraId: number, pessoaId: number, valor: Centavos): Promise<boolean> {
+  // Quem manda sempre a mesma quantia pode ter duas trocadas: vale a do dia mais perto.
+  const antiga = await banco.getFirstAsync<{ id: number }>(
+    `SELECT c.id FROM compras_do_banco c JOIN compras_do_banco nova ON nova.id = ?
+     WHERE c.parte_de = ? AND c.valor_centavos = ? AND c.sumiu = 1 AND abs(julianday(c.dia) - julianday(nova.dia)) <= 5
+     ORDER BY abs(julianday(c.dia) - julianday(nova.dia)), c.id LIMIT 1`, [compraId, pessoaId, valor]);
+  if (!antiga) return false;
+  await banco.runAsync('UPDATE partes_recebidas SET compra_id = ? WHERE compra_id = ?', [compraId, antiga.id]);
+  // Com os códigos das duas, ela é reconhecida mesmo que o banco volte ao antigo.
+  await banco.runAsync('UPDATE transacoes_do_banco SET compra_id = ? WHERE compra_id = ?', [compraId, antiga.id]);
+  await banco.runAsync('DELETE FROM compras_do_banco WHERE id = ?', [antiga.id]);
+  return true;
+}
+
+/** Uma entrada que ainda não virou nada, como a tela a mostrou. */
+async function lerEntradaAberta(banco: Banco, { id, valor }: { id: number; valor: Centavos }): Promise<CompraDoBanco> {
+  const [compra] = await lerCompras(banco, `WHERE c.id = ? AND c.lancamento_id IS NULL AND c.parte_de IS NULL AND c.tipo = 'receita'`, [id]);
+  if (compra?.valor !== valor) throw new Error(MUDOU_NO_BANCO);
+  return compra;
 }
 
 async function marcarLancada(banco: Banco, compraId: number, lancamentoId: number): Promise<void> {

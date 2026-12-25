@@ -20,8 +20,8 @@ const qual = (c: ComLancamento) => (c.lancamentoId === null ? `compra ${c.id}` :
  * continuaria devendo o que já devolveu. Só traz as que têm uma compra correspondente; as outras são de quem é o final.
  */
 export function donosDasDevolucoes(compras: ComLancamento[]): Map<number, number | null> {
-  const gastos = compras.filter((c) => c.tipo === 'gasto' && noApp(c));
-  const devolucoes = compras.filter((c) => c.tipo === 'receita' && !ficaDeFora(c.motivo))
+  const gastos = compras.filter((c) => c.tipo === 'gasto' && c.noCredito && noApp(c));
+  const devolucoes = compras.filter((c) => c.tipo === 'receita' && c.noCredito && !ficaDeFora(c.motivo))
     .sort((a, b) => a.dia.localeCompare(b.dia) || a.id - b.id);
 
   const donos = new Map<number, number | null>();

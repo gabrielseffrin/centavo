@@ -38,7 +38,7 @@ const compra = (t: Partial<Transacao> = {}): Transacao => {
   const data = t.data ?? '2026-12-20';
   return {
     id: `t${++codigo}`, tipo: 'gasto', descricao: 'PADARIA DO LARGO', valor: 1250, data, compradaEm: data, parcela: 1, parcelas: 1,
-    pendente: true, ramo: null, final: null, motivo: null, ...t,
+    pendente: true, ramo: null, final: null, operacao: null, documento: null, motivo: null, ...t,
   };
 };
 /** Como os bancos mandam: a primeira no dia da compra e as outras já com a data de cada fatura. */
@@ -597,7 +597,7 @@ describe('a tela aberta enquanto o banco muda', () => {
     await receber([compra()]);
     const [nova] = await novas();
     await repo.lancarCompra(nova!, nova!.dados);
-    await expect(repo.lancarCompra(nova!, nova!.dados)).rejects.toThrow('Esta compra mudou');
+    await expect(repo.lancarCompra(nova!, nova!.dados)).rejects.toThrow('O banco mudou este movimento');
     expect(await lancamentos()).toHaveLength(1);
     // Mas quem viu a que já existe pode criar outro, para desfazer uma ligação errada.
     await repo.lancarCompra({ ...nova!, lancamentoId: 1 }, nova!.dados);
@@ -609,7 +609,7 @@ describe('a tela aberta enquanto o banco muda', () => {
     await receber([compra({ id: 'a' }), ...tres]);
     const [avista, parcelada] = await novas();
     await receber([compra({ id: 'a', valor: 1400 }), { ...tres[0]!, valor: 10001 }, tres[1]!, tres[2]!]);
-    await expect(repo.lancarCompra(avista!, avista!.dados)).rejects.toThrow('Esta compra mudou');
+    await expect(repo.lancarCompra(avista!, avista!.dados)).rejects.toThrow('O banco mudou este movimento');
     await repo.lancarCompra(parcelada!, parcelada!.dados);
     expect((await novas()).map((c) => c.valor)).toEqual([1400]);
   });
@@ -785,9 +785,8 @@ describe('ler cada transação da Pluggy', () => {
     }
   });
 
-  it('na conta, só o que sai; e o que só mudou de lugar fica de fora', async () => {
+  it('na conta, o que sai; e o que só mudou de lugar fica de fora', async () => {
     expect(await ler({ amount: -12.5, description: 'Compra débito PADARIA' }, false)).toMatchObject({ tipo: 'gasto', valor: 1250, motivo: null });
-    expect(await ler({ amount: 5000, type: 'CREDIT', description: 'Salário' }, false)).toBeUndefined();
     const doBanco = ['Aplicação RDB', 'TRANSFERENCIA PARA POUPANCA', 'Dinheiro retirado', 'APL APLIC AUT MAIS', 'INT APLICACAO CDB', 'Dinheiro guardado no cofrinho', 'SAIDA APLICACAO COFRINHOS'];
     for (const description of doBanco) expect((await ler({ amount: -100, description }, false))!.motivo, description).toBe('guardado');
     const talvez = { 'PAGTO FATURA ENERGIA': 'talvez-fatura', 'DEBITO AUTOMATICO FATURA CLARO': 'talvez-fatura', 'Pix enviado LCA CONTABILIDADE': 'talvez-guardado', 'COMPRA DEBITO POUPANCA MATERIAIS': 'talvez-guardado', 'PAG BOLETO LCA CONTABILIDADE': 'talvez-guardado',
@@ -798,8 +797,8 @@ describe('ler cada transação da Pluggy', () => {
     for (const [t, motivo] of [
       [{ description: 'Pagamento de fatura FATURA PAGA' }, 'fatura'], [{ description: 'Débito automático fatura' }, 'fatura'],
       [{ description: 'Saída APLICACAO COFRINHOS' }, 'guardado'], [{ description: 'Dinheiro reservado', operationType: 'TRANSFERENCIA_SALDO_RESERVADO' }, 'guardado'],
-      [{ description: 'Pix enviado', paymentData: { payer: documento('111'), receiver: documento('1.1-1') } }, 'transferencia'],
-      [{ description: 'Pix enviado', paymentData: { payer: documento('111'), receiver: documento('222') } }, null],
+      [{ description: 'Pix enviado', paymentData: { payer: documento('52998224725'), receiver: documento('529.982.247-25') } }, 'transferencia'],
+      [{ description: 'Pix enviado', paymentData: { payer: documento('52998224725'), receiver: documento('012.345.678-90') } }, null],
       [{ description: 'Pix enviado', paymentData: { payer: documento(''), receiver: null } }, null],
       [{ description: 'Pagamento de boleto FATURA ENERGIA' }, null],
     ] as const) expect((await ler({ amount: -100, ...t }, false))!.motivo, t.description).toBe(motivo);
