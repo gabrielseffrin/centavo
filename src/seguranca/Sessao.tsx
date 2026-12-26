@@ -4,6 +4,7 @@ import type { Banco } from '@/dados/banco';
 import { Repositorio } from '@/dados/repositorio';
 import { apagarRelatorio } from '@/nota/relatorio';
 import { limparBackupsTemporarios } from './backup';
+import { apagarPlanilhas } from './planilha';
 import { estadoDoCofre, type EstadoDoCofre } from './cofre';
 
 const INATIVIDADE_MS = 3 * 60 * 1000;
@@ -54,6 +55,7 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     setFase('aberto');
     adiarTrava();
     limparBackupsTemporarios();
+    apagarPlanilhas();
     apagarRelatorio();
     // Se o usuário saiu enquanto o cofre abria, o evento de saída já passou.
     setTimeout(() => {
@@ -62,6 +64,8 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
   }, [adiarTrava, trancar]);
 
   useEffect(() => {
+    // A cópia sem senha não espera a pessoa entrar. Ao trancar é cedo: é quando o outro app a está lendo.
+    try { apagarPlanilhas(); } catch { /* Na próxima abertura, tenta de novo. */ }
     void reavaliar();
     const escuta = AppState.addEventListener('change', (estado) => {
       if (estado === 'background') void trancar();

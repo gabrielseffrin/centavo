@@ -4,6 +4,7 @@ import type { Banco } from '@/dados/banco';
 import { migrar } from '@/dados/esquema';
 import { SEM_FALHAS, esperaRestante, type Tentativas } from '@/dominio/tentativas';
 import { abrirArquivo, apagarBanco, arquivoDoBanco } from './arquivos';
+import { apagarPlanilhas } from './planilha';
 import { chaveCrua, textoSQL, trocarChave, usarChave } from './sqlcipher';
 
 /*
@@ -206,4 +207,5 @@ export async function apagarTudo(): Promise<void> {
   // O cofre vai primeiro: sem ele os dados já são ilegíveis, mesmo se o resto falhar.
   for (const nome of [COFRE, COFRE_NOVO, DADOS]) apagarBanco(nome);
   await SecureStore.deleteItemAsync(PIMENTA);
+  apagarPlanilhas();
 }

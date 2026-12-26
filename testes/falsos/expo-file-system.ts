@@ -50,6 +50,9 @@ export class Directory extends Caminho {
 
 export class File extends Caminho {
   delete() { this.exigirPermissao(); fs.unlinkSync(this.caminho); }
+  create() { this.exigirPermissao(); fs.writeFileSync(this.caminho, '', { flag: 'wx' }); }
+  async write(conteudo: string | Uint8Array) { this.exigirPermissao(); fs.writeFileSync(this.caminho, conteudo); }
+  async bytes() { this.exigirPermissao(); return new Uint8Array(fs.readFileSync(this.caminho)); }
   copySync(destino: File) {
     this.exigirPermissao();
     destino.exigirPermissao();

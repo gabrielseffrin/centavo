@@ -81,6 +81,7 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
       <Stack.Screen name="gastos" options={{ title: 'Gastos por mês' }} />
       <Stack.Screen name="categoria" options={{ title: '' }} />
       <Stack.Screen name="limite" options={{ presentation: 'modal', title: '' }} />
+      <Stack.Screen name="planilha" options={{ title: 'Exportar para planilha' }} />
       <Stack.Screen name="banco" options={{ title: 'Do banco' }} />
       <Stack.Screen name="pluggy" options={{ title: 'Conexão com o banco' }} />
       <Stack.Screen name="senha" options={{ title: 'Trocar senha' }} />
