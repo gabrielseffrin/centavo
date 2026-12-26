@@ -28,9 +28,9 @@ As três versões têm identificadores diferentes e não compartilham dados. A d
 - `cofre.db` guarda só essa chave, cifrado com a senha do usuário (PBKDF2, 600 mil iterações) somada a um segredo do Android Keystore. Copiar os arquivos do aparelho não basta para testar senhas em outro lugar.
 - A biometria usa uma segunda cópia da chave no Keystore. O Android a invalida quando uma digital nova é cadastrada, e o PIN do celular não serve no lugar dela.
 - Depois de 5 senhas erradas, a espera cresce de 30 segundos até 1 hora.
-- O app tranca ao sair da tela e após 3 minutos sem toque. Prints e a miniatura nos apps recentes são bloqueados.
+- O app tranca ao sair da tela e após 3 minutos sem toque, e uma pergunta aberta some junto, sem resposta. Prints e a miniatura nos apps recentes são bloqueados.
 - O modo sem criptografia só existe dentro do Expo Go e em desenvolvimento (`src/seguranca/modoDeTeste.ts`). O app instalado se recusa a abrir se o SQLCipher faltar.
-- O backup é cifrado só com a senha escolhida ao gerá-lo (1 milhão de iterações), para poder ser aberto em outro aparelho.
+- O backup é cifrado só com a senha escolhida ao gerá-lo (1 milhão de iterações), para poder ser aberto em outro aparelho. O Android não conta se o arquivo foi mesmo guardado, então o app pergunta depois, e até a resposta vale a data do backup anterior.
 - A planilha é o único arquivo que o app de uso diário gera sem senha. Ele avisa, pede a senha antes de gerar e apaga a cópia na próxima vez em que é aberto. O de teste também envia o texto lido de uma nota, se a pessoa pedir.
 
 O que isso não cobre: alguém com o app já aberto na mão, quem controlar a conta da Expo que publica as atualizações do app de teste, a Client Secret que ficou na área de transferência depois de copiada, um aparelho comprometido por root ou malware, e o esquecimento da senha sem biometria nem backup.
@@ -92,7 +92,7 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Ciclo do salário
 
-- Com salário cadastrado, o Resumo vai de um pagamento ao seguinte; sem ele, usa o mês civil.
+- Com salário cadastrado, o Resumo vai de um pagamento ao seguinte; sem ele, usa o mês civil. No alto fica a sobra, e tocar nela abre a conta.
 - Cada gasto pesa no dia em que o dinheiro sai: o vencimento da fatura, ou a data da compra fora do crédito. Com salário no dia 5, fechamento no 2 e vencimento no 8, o salário do dia 5 paga a fatura que vence três dias depois.
 - O pagamento que cai em fim de semana pode ir para sexta, para segunda ou não mudar. Feriados não são considerados.
 - O salário é uma previsão até ser confirmado. A confirmação cria o lançamento, que pode ter outro valor ou data, e substitui a previsão daquele mês.
