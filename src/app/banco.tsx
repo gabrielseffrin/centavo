@@ -1,19 +1,21 @@
 import { router, Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import { comoPagamentoDe, nomeDaOcorrencia, ocorrenciaDe, type Conta } from '@/dados/contas';
 import { aceitar, entrouNaConta, type Candidato } from '@/dados/entradas';
 import { finaisSemDono, partes } from '@/dados/panorama';
 import { ehConvenio, type Categoria } from '@/dados/repositorio';
 import { ficaDeFora, type MotivoDeFora } from '@/dominio/comprasDoBanco';
+import { valorPerto, type Reconhecida } from '@/dominio/contasFixas';
 import { diaCurto, diaDeDate, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { somarDias } from '@/dominio/periodo';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
-import { comprasParaLancar, nomeNoBanco, type CompraParaLancar } from '@/pluggy/compras';
+import { comprasParaLancar, contaCerta, nomeNoBanco, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, TelaDeBlocos, Texto, type Bloco } from '@/ui/basico';
-import { Candidatos } from '@/ui/Candidatos';
+import { Candidatos, ContasQuePaga, perguntarSeE } from '@/ui/Candidatos';
 import { AvisoDeFinais, PAUSA_MS } from '@/ui/Dono';
 import { espaco } from '@/ui/tema';
 
@@ -86,6 +88,13 @@ export default function DoBanco() {
     if (sim) await repo.lancarNovas(certas.map(({ id, dados }) => ({ id, dados })));
   }
 
+  /** O que já foi lançado também paga a conta que o banco reconhece. Se o valor é outro, só a pessoa sabe. */
+  async function ligar(compra: CompraParaLancar, lancamentoId: number) {
+    const paga = compra.parecidos.some((l) => l.id === lancamentoId && l.contaFixaId) ? null : contaCerta(compra);
+    const sim = paga && !valorPerto(compra.valor, paga.conta) ? await perguntarSeE(paga) : true;
+    if (sim !== null) await repo.ligarCompra(compra.id, lancamentoId, paga && sim ? ocorrenciaDe(paga) : null);
+  }
+
   async function naoEraDe({ id, parteDeNome }: CompraParaLancar) {
     if (await confirmar(`Não é a parte de ${parteDeNome}?`, `Ela deixa de contar no acerto de ${parteDeNome}. O que você marcou à mão continua marcado.`, 'Desfazer')) {
       await fazer('decidindo', () => repo.desfazerParte(id));
@@ -98,9 +107,10 @@ export default function DoBanco() {
       montar: () => (
         <Secao titulo={i === 0 ? 'Confira antes' : undefined}>
           <EmDuvida compra={compra} meio={entraEm(compra)} categorias={categorias} ocupado={ocupado !== null} nomeDo={nomeDo}
-            aoLigar={(lancamentoId) => void fazer('decidindo', () => repo.ligarCompra(compra.id, lancamentoId))}
+            aoLigar={(lancamentoId) => void fazer('decidindo', () => ligar(compra, lancamentoId))}
             aoManter={() => void fazer('decidindo', () => repo.manterValor(compra.id))}
             aoAceitar={(c) => void fazer('decidindo', () => aceitar(repo, compra, c))}
+            aoPagar={(c) => void fazer('decidindo', () => repo.lancarCompra(compra, comoPagamentoDe(compra.dados, c)))}
             aoDeixar={() => void fazer('decidindo', () => repo.deixarDeFora(compra.id))} />
         </Secao>
       ),
@@ -169,24 +179,28 @@ function LinhaDaCompra({ compra, detalhe, categorias }: { compra: CompraParaLanc
   // O nome que a pessoa deu à compra anterior pode não servir para esta: "Mercado Livre" vende de tudo.
   const noBanco = nomeNoBanco(compra);
   const partes = [entrouNaConta(compra) ? 'Entrou' : dados.tipo === 'receita' && 'Estorno', detalhe, dados.parcelas > 1 && `em ${dados.parcelas}x`].filter(Boolean).join(', ');
+  // Já diz de que mês é: na conta fixa, o nome sozinho não conta que ela fica paga.
+  const [titulo, resto] = compra.paga ? [nomeDaOcorrencia(compra.paga.conta.descricao, compra.paga.mes), `Conta fixa, ${partes}`] : [dados.descricao, partes];
   return (
-    <Linha icone={categorias.find((c) => c.id === dados.categoriaId)?.icone ?? 'help-outline'} titulo={dados.descricao}
-      detalhe={dados.descricao === noBanco ? partes : `${partes}. No banco: ${noBanco}`} aoTocar={() => abrir(compra)}
+    <Linha icone={categorias.find((c) => c.id === dados.categoriaId)?.icone ?? 'help-outline'} titulo={titulo}
+      detalhe={dados.descricao === noBanco ? resto : `${resto}. No banco: ${noBanco}`} aoTocar={() => abrir(compra)}
       direita={dados.valor > 0 ? <Dinheiro tipo="forte" valor={dados.valor} cor={dados.tipo === 'receita' ? 'positivo' : 'tinta'} /> : <Icone nome="chevron-forward" />} />
   );
 }
 
-function EmDuvida({ compra, meio, categorias, ocupado, nomeDo, aoLigar, aoManter, aoAceitar, aoDeixar }: {
+function EmDuvida({ compra, meio, categorias, ocupado, nomeDo, aoLigar, aoManter, aoAceitar, aoPagar, aoDeixar }: {
   compra: CompraParaLancar; meio: string; categorias: Categoria[]; ocupado: boolean; nomeDo: (meioId: number) => string;
-  aoLigar: (lancamentoId: number) => void; aoManter: () => void; aoAceitar: (c: Candidato) => void; aoDeixar: () => void;
+  aoLigar: (lancamentoId: number) => void; aoManter: () => void; aoAceitar: (c: Candidato) => void; aoPagar: (c: Reconhecida<Conta>) => void; aoDeixar: () => void;
 }) {
   const { lancamentoId } = compra;
-  const temOpcao = compra.parecidos.length + compra.candidatos.length > 0;
+  const temOpcao = compra.parecidos.length + compra.candidatos.length + compra.contas.length > 0;
   return (
     <Cartela>
       <LinhaDaCompra compra={compra} detalhe={`${diaCurto(compra.dia)}, ${meio}`} categorias={categorias} />
       <Texto tipo="nota" cor="alerta">{compra.duvida}</Texto>
       <Candidatos candidatos={compra.candidatos} ocupado={ocupado} aoAceitar={aoAceitar} />
+      {/* Com o que já foi lançado na lista, um segundo "É esta" confundiria. A conta aparece em "É outra compra". */}
+      {compra.parecidos.length === 0 ? <ContasQuePaga contas={compra.contas} ocupado={ocupado} aoPagar={aoPagar} /> : null}
       {compra.parecidos.map((l) => (
         <Linha key={l.id} icone="copy-outline" titulo={l.descricao}
           detalhe={`${formatarReais(l.valor)}${l.parcelas > 1 ? ` em ${l.parcelas}x` : ''} em ${diaCurto(l.data)}, ${nomeDo(l.meioId)}`}
