@@ -31,6 +31,7 @@ As três versões têm identificadores diferentes e não compartilham dados. A d
 - O app tranca ao sair da tela e após 3 minutos sem toque. Prints e a miniatura nos apps recentes são bloqueados.
 - O modo sem criptografia só existe dentro do Expo Go e em desenvolvimento (`src/seguranca/modoDeTeste.ts`). O app instalado se recusa a abrir se o SQLCipher faltar.
 - O backup é cifrado só com a senha escolhida ao gerá-lo (1 milhão de iterações), para poder ser aberto em outro aparelho.
+- A planilha é o único arquivo que o app de uso diário gera sem senha. Ele avisa, pede a senha antes de gerar e apaga a cópia na próxima vez em que é aberto. O de teste também envia o texto lido de uma nota, se a pessoa pedir.
 
 O que isso não cobre: alguém com o app já aberto na mão, quem controlar a conta da Expo que publica as atualizações do app de teste, a Client Secret que ficou na área de transferência depois de copiada, um aparelho comprometido por root ou malware, e o esquecimento da senha sem biometria nem backup.
 
@@ -77,7 +78,7 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 
 ## Cartão usado por mais de uma pessoa
 
-- Em cada cartão, a pessoa diz quem mais usa e de quem é cada final que o banco mostrou. Os nomes só saem do aparelho dentro do backup, que é cifrado.
+- Em cada cartão, a pessoa diz quem mais usa e de quem é cada final que o banco mostrou. Os nomes só saem do aparelho no backup, que é cifrado, e na planilha, que não é.
 - A fatura continua com o total. Gastos, categorias e o que já está comprometido contam só a parte de quem usa o app, e o que o outro manda não é receita: quando o Pix chega do banco e a pessoa confirma, ele abate o que falta nas faturas.
 - O dono vem do final do cartão até alguém escolher à mão; a partir daí, nada muda a escolha sozinho. Se o banco não mandar o final, dá para marcar as compras na própria fatura.
 - O final separa duas compras à vista iguais no mesmo dia. Nas parceladas ele só desempata, porque o banco pode trocar o cartão no meio das parcelas.
@@ -96,6 +97,19 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 - O pagamento que cai em fim de semana pode ir para sexta, para segunda ou não mudar. Feriados não são considerados.
 - O salário é uma previsão até ser confirmado. A confirmação cria o lançamento, que pode ter outro valor ou data, e substitui a previsão daquele mês.
 - Com mais de uma entrada fixa, a primeira cadastrada define o ciclo.
+
+## Gastos por mês e limites
+
+- Aqui cada compra conta no mês em que foi feita, e a parcelada, uma parcela por mês. O Resumo conta quando o dinheiro sai: a compra de hoje no crédito só pesaria no limite do mês que vem.
+- Contam só os gastos de quem usa o app, também no vale e no convênio. O estorno abate a categoria que tiver, e o que vem do banco já chega com a da compra devolvida ou, sem ela, com a das outras compras daquela loja.
+- O limite é um valor por categoria, igual todo mês. Só conta o que já foi lançado; a conta fixa que ainda vence aparece à parte.
+- Os meses antes da primeira compra à vista não entram na comparação: neles só há parcelas de compras antigas.
+- Com o mês pela metade, o app não diz que se gastou menos que no anterior: só mostra quanto foi ou avisa que já passou.
+
+## Busca e planilha
+
+- A busca em Lançamentos olha todos os meses: nome, categoria, cartão, pessoa, nome na nota ou no banco, valor da compra e da parcela.
+- A planilha é um `.xlsx` montado no aparelho, sem biblioteca (`src/dominio/planilha.ts`). Um texto do banco que comece com `=` nunca vira fórmula. Final de cartão, CPF, CNPJ, o texto original do banco e investimentos não vão.
 
 ## Contas fixas
 
