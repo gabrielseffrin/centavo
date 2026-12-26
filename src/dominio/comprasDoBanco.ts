@@ -71,6 +71,8 @@ export type Lancado = {
   id: number; meioId: number; tipo: 'gasto' | 'receita'; descricao: string; valor: Centavos; parcelas: number; data: Dia; donoId?: number | null;
   /** O salário, ou outra entrada fixa, que a pessoa confirmou. */
   entradaFixaId?: number | null;
+  /** A conta fixa que ele paga. */
+  contaFixaId?: number | null;
 };
 
 export const ficaDeFora = (motivo: Motivo) => motivo === 'fatura' || motivo === 'guardado' || motivo === 'transferencia';
@@ -222,6 +224,8 @@ export function ligarIguais(compras: CompraGravada[], lancados: Lancado[]): Map<
         const rivais = possiveis[0] ? compras.filter((c) => !ligadas.has(c.id) && serve(c, possiveis[0]!)).length : 0;
         // Dois cafés iguais no mesmo dia, dos dois lados: tanto faz qual é qual, a não ser que cada um seja de uma pessoa.
         if (possiveis.length === 0 || possiveis.length !== rivais || (rivais > 1 && compra.motivo === 'dia')) continue;
+        // A conta fixa aprende o nome do que for ligado a ela: só o valor e o dia não bastam.
+        if (!peloNome && possiveis.some((l) => l.contaFixaId)) continue;
         const doDono = possiveis.find((l) => (l.donoId ?? null) === (compra.donoDoFinal ?? null));
         // Um lançamento de cada pessoa, e nenhum é de quem usa este final, ou ninguém disse quem é: só a pessoa sabe qual é qual.
         const variosDonos = possiveis.some((l) => (l.donoId ?? null) !== (possiveis[0]!.donoId ?? null));

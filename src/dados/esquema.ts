@@ -324,6 +324,33 @@ const MIGRACOES = [
   UPDATE pluggy_contas SET entradas_desde = '';
   DELETE FROM preferencias WHERE chave = 'busca-do-banco';
   `,
+  `
+  -- Aluguel, internet, assinatura: o que se paga todo mês, em um cartão, uma conta ou dinheiro.
+  CREATE TABLE contas_fixas (
+    id INTEGER PRIMARY KEY,
+    descricao TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+    -- O previsto é o último valor pago. Este vale até haver um pagamento deste mês em diante.
+    valor_desde TEXT NOT NULL DEFAULT '',
+    dia INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 31),
+    meio_id INTEGER NOT NULL REFERENCES meios (id),
+    categoria_id INTEGER REFERENCES categorias (id) ON DELETE SET NULL,
+    criada_em TEXT NOT NULL,
+    encerrada_em TEXT
+  ) STRICT;
+
+  -- O gasto que pagou a conta de cada mês, e só um por mês.
+  ALTER TABLE lancamentos ADD COLUMN conta_fixa_id INTEGER REFERENCES contas_fixas (id) ON DELETE SET NULL;
+  ALTER TABLE lancamentos ADD COLUMN conta_fixa_mes TEXT;
+  CREATE UNIQUE INDEX uma_conta_por_mes ON lancamentos (conta_fixa_id, conta_fixa_mes) WHERE conta_fixa_id IS NOT NULL;
+
+  -- Os meses em que a pessoa disse que não tem.
+  CREATE TABLE contas_dispensadas (
+    conta_id INTEGER NOT NULL REFERENCES contas_fixas (id) ON DELETE CASCADE,
+    mes TEXT NOT NULL,
+    PRIMARY KEY (conta_id, mes)
+  ) STRICT, WITHOUT ROWID;
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

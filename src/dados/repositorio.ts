@@ -2,6 +2,7 @@ import {
   descartada, ficaDeFora, ligarIguais, mesmaNoBanco, mesmoValor, reconhecer, type CompraGravada, type CompraLida, type Lancado,
 } from '@/dominio/comprasDoBanco';
 import { competenciaDoDia, diaCompleto, diasEntre, hoje, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
+import { valorPerto, venceEm, type ContaFixa, type Pagamento } from '@/dominio/contasFixas';
 import { donosDasDevolucoes } from '@/dominio/devolucoes';
 import { dividirEmParcelas, type Centavos } from '@/dominio/dinheiro';
 import { ligarSalarios, type Destino } from '@/dominio/entradas';
@@ -12,6 +13,7 @@ import { diaDoPagamento, mesDoDesconto, type FimDeSemana, type Periodo, type Rec
 import { diaDoValor, porQueFicaFora, type PosicaoDoBanco, type PosicaoLida } from '@/dominio/posicoes';
 import type { Chaves } from '@/pluggy/api';
 import type { Banco } from './banco';
+import { lerContas, ocorrenciaDe, pagasPeloBanco } from './contas';
 
 export type TipoDeMeio = 'credito' | 'conta' | 'dinheiro' | 'vale' | 'convenio';
 export type TipoDeLancamento = 'gasto' | 'receita';
@@ -47,7 +49,18 @@ export type DadosDoLancamento = {
   ajusteFatura: number;
   /** De quem é a compra no crédito, quando escolhido à mão: null é o dono do app. Ausente, vale o que o final do cartão diz. */
   pessoaId?: number | null;
+  /** A conta fixa que este gasto paga. 'nova': ele se repete todo mês, e a conta nasce dele. Null: não é de nenhuma. Ausente, fica como está. */
+  contaFixa?: Ocorrencia | 'nova' | null;
 };
+
+/** Uma conta fixa em um mês. */
+export type Ocorrencia = { contaId: number; mes: Competencia };
+export type DadosDaContaFixa = { descricao: string; valor: Centavos; dia: number; meioId: number; categoriaId: number | null };
+export type ContaGravada = ContaFixa & { meioId: number; meioNome: string; categoriaId: number | null; categoriaIcone: string | null };
+/** `noBanco` é o texto do banco, se foi ele que trouxe. */
+export type PagamentoDeConta = Ocorrencia & { lancamentoId: number; noBanco: string | null; documento: string | null; emDinheiro: number };
+/** Um gasto que ainda não é de conta nenhuma. */
+export type GastoAvulso = Pagamento & { id: number; nome: string };
 
 /** Quem mais usa os cartões do dono do app, e manda a ele a sua parte da fatura. */
 export type Pessoa = { id: number; nome: string };
@@ -73,6 +86,8 @@ export type Lancamento = DadosDoLancamento & {
   /** Null é o dono do app. */
   donoId: number | null;
   donoNome: string | null;
+  contaFixaId: number | null;
+  contaFixaMes: Competencia | null;
 };
 
 export type ItemDaFatura = {
@@ -215,7 +230,8 @@ const SELECT_LANCAMENTO = `
   SELECT l.id, l.tipo, l.descricao, l.valor_centavos AS valor, l.data, l.meio_id AS meioId,
          l.categoria_id AS categoriaId, l.quantidade_parcelas AS parcelas,
          l.ajuste_fatura AS ajusteFatura, m.nome AS meioNome,
-         c.nome AS categoriaNome, c.icone AS categoriaIcone, l.pessoa_id AS donoId, dono.nome AS donoNome
+         c.nome AS categoriaNome, c.icone AS categoriaIcone, l.pessoa_id AS donoId, dono.nome AS donoNome,
+         l.conta_fixa_id AS contaFixaId, l.conta_fixa_mes AS contaFixaMes
   FROM lancamentos l
   JOIN meios m ON m.id = l.meio_id
   LEFT JOIN categorias c ON c.id = l.categoria_id
@@ -251,7 +267,7 @@ const jaEncerrou = (mes: Competencia, salario: RegraDePagamento) => diaDoPagamen
 /** O que ainda não está ligado a uma compra do banco. Vale e convênio não passam por ele. */
 const selectLivres = (ligacao = '') => `
   SELECT l.id, l.meio_id AS meioId, l.tipo, l.descricao, l.valor_centavos AS valor, l.quantidade_parcelas AS parcelas, l.data,
-         l.pessoa_id AS donoId, l.entrada_fixa_id AS entradaFixaId
+         l.pessoa_id AS donoId, l.entrada_fixa_id AS entradaFixaId, l.conta_fixa_id AS contaFixaId
   FROM lancamentos l JOIN meios m ON m.id = l.meio_id
   WHERE m.modalidade IS NULL
     AND NOT EXISTS (SELECT 1 FROM compras_do_banco c WHERE c.lancamento_id = l.id ${ligacao})`;
@@ -377,6 +393,7 @@ export class Repositorio {
       const uso = await banco.getFirstAsync(
         `SELECT 1 FROM lancamentos WHERE meio_id = ?1
          UNION ALL SELECT 1 FROM entradas_fixas WHERE meio_id = ?1
+         UNION ALL SELECT 1 FROM contas_fixas WHERE meio_id = ?1
          UNION ALL SELECT 1 FROM acertos WHERE meio_id = ?1
          UNION ALL SELECT 1 FROM compras_do_banco WHERE meio_id = ?1 AND situacao <> 'nova'
          UNION ALL SELECT 1 FROM meios WHERE id = ?1 AND modalidade = 'convenio' LIMIT 1`, [id]);
@@ -704,6 +721,7 @@ export class Repositorio {
         dados.parcelas, dados.ajusteFatura, vinculo?.entradaId ?? null, vinculo?.mes ?? null]);
     await this.gerarParcelas(banco, lastInsertRowId, dados);
     await gravarDono(banco, lastInsertRowId, dados.pessoaId);
+    await gravarConta(banco, lastInsertRowId, dados);
     return lastInsertRowId;
   }
 
@@ -731,6 +749,7 @@ export class Repositorio {
       await banco.runAsync('UPDATE lancamentos SET pessoa_id = NULL WHERE id = ? AND pessoa_escolhida = 0', [id]);
     }
     await gravarDono(banco, id, dados.pessoaId);
+    await gravarConta(banco, id, dados);
     if (dados.valor !== antes.valor) await banco.runAsync(`UPDATE compras_do_banco SET motivo = NULL WHERE lancamento_id = ? AND motivo = 'valor'`, [id]);
     // Virou gasto ou estorno, ou trocou a conta pelo vale: deixa de ser o salário daquele mês.
     await banco.runAsync(
@@ -1322,6 +1341,11 @@ export class Repositorio {
     return lerCompras(this.banco);
   }
 
+  /** O que o banco mostra que saiu e a pessoa ainda não viu. */
+  gastosDoBancoEmAberto(): Promise<CompraDoBanco[]> {
+    return lerCompras(this.banco, `WHERE c.situacao = 'nova' AND c.tipo = 'gasto'`);
+  }
+
   async quantasParaConferir(): Promise<number> {
     return (await this.banco.getFirstAsync<{ n: number }>(
       `SELECT count(*) AS n FROM compras_do_banco WHERE situacao = 'nova' OR (motivo = 'valor' AND lancamento_id IS NOT NULL)`, []))?.n ?? 0;
@@ -1380,14 +1404,28 @@ export class Repositorio {
     const livres = await banco.getAllAsync<Lancado>(`${selectLivres()} ORDER BY l.id`, []);
     const ligadas = ligarIguais(semLancamento, livres);
     const salarios = ligarSalarios(semLancamento.filter((c) => !ligadas.has(c.id)), livres.filter((l) => ![...ligadas.values()].includes(l.id)));
-    for (const [compra, lancamento] of [...ligadas, ...salarios]) await marcarLancada(banco, compra, lancamento);
+    // Antes de marcar, enquanto ainda são novas. O que a pessoa digitou com outro nome também paga a conta que o banco reconhece.
+    const pagam = ligadas.size > 0 ? pagasPeloBanco(await lerContas(this), semLancamento, hoje()) : null;
+    for (const [compra, lancamento] of [...ligadas, ...salarios]) {
+      const lancado = livres.find((l) => l.id === lancamento)!;
+      const pode = lancado.contaFixaId ? undefined : pagam?.get(compra)?.contas[0];
+      const paga = pode?.certa ? pode : null;
+      // Outro Pix para quem recebe o aluguel não pode pagar o aluguel calado: fica na lista, e a pessoa diz.
+      if (paga && !valorPerto(lancado.valor, paga.conta)) continue;
+      await marcarLancada(banco, compra, lancamento);
+      if (paga) await ligarAConta(banco, lancamento, ocorrenciaDe(paga));
+    }
   }
 
-  /** Os nomes e as categorias que a pessoa deu ao que o banco chama de outro jeito, do mais recente ao mais antigo. */
+  /**
+   * Os nomes e as categorias que a pessoa deu ao que o banco chama de outro jeito, do mais recente ao mais antigo. O nome
+   * de uma conta fixa é só do pagamento dela, e não de tudo o que se compra no mesmo lugar.
+   */
   nomesDados(): Promise<{ doBanco: string; noCartao: number; descricao: string; categoriaId: number | null; tipo: TipoDeLancamento }[]> {
     return this.banco.getAllAsync(
       `SELECT c.descricao AS doBanco, m.tipo = 'credito' AS noCartao, l.descricao, l.categoria_id AS categoriaId, l.tipo
-       FROM compras_do_banco c JOIN lancamentos l ON l.id = c.lancamento_id JOIN meios m ON m.id = c.meio_id ORDER BY l.id DESC`, []);
+       FROM compras_do_banco c JOIN lancamentos l ON l.id = c.lancamento_id JOIN meios m ON m.id = c.meio_id
+       WHERE l.conta_fixa_id IS NULL ORDER BY l.id DESC`, []);
   }
 
   /** `aoAbrir` é a compra como a tela a mostrou: se o banco ou a pessoa mudou algo desde então, ela precisa ver antes. */
@@ -1419,8 +1457,11 @@ export class Repositorio {
     await marcarLancada(banco, compraId, id);
   }
 
-  /** A pessoa disse que é a mesma. Valem o cartão, o valor e as parcelas do banco; o dia, o nome e a categoria ficam os dela. */
-  ligarCompra(compraId: number, lancamentoId: number): Promise<void> {
+  /**
+   * A pessoa disse que é a mesma. Valem o cartão, o valor e as parcelas do banco; o dia, o nome e a categoria ficam os dela.
+   * `paga` é a conta fixa que o banco reconhece nesta compra.
+   */
+  ligarCompra(compraId: number, lancamentoId: number, paga: Ocorrencia | null = null): Promise<void> {
     return this.escrever(async (banco) => {
       const [compra] = await lerCompras(banco, 'WHERE c.id = ?', [compraId]);
       const antes = await banco.getFirstAsync<Lancamento>(`${SELECT_LANCAMENTO} WHERE l.id = ?`, [lancamentoId]);
@@ -1433,6 +1474,7 @@ export class Repositorio {
       const ajusteFatura = meioId === antes.meioId ? antes.ajusteFatura : 0;
       await this.regravar(banco, lancamentoId, { ...antes, meioId, valor, parcelas, ajusteFatura });
       await marcarLancada(banco, compraId, lancamentoId);
+      if (paga && !antes.contaFixaId) await ligarAConta(banco, lancamentoId, paga);
       await aplicarDonos(banco);
     });
   }
@@ -1489,6 +1531,93 @@ export class Repositorio {
   /** Não era a parte de ninguém: volta a faltar, e a entrada volta para a lista. */
   desfazerParte(compraId: number): Promise<void> {
     return this.escrever((banco) => devolverParte(banco, compraId));
+  }
+
+  // Contas fixas
+
+  /** Também as encerradas: um gasto antigo ainda diz de qual era. */
+  async contasFixas(): Promise<ContaGravada[]> {
+    const linhas = await this.banco.getAllAsync<Omit<ContaGravada, 'ciclo'> & { fechamento: number | null; vencimento: number | null }>(
+      `SELECT f.id, f.descricao, f.dia, f.meio_id AS meioId, f.categoria_id AS categoriaId, f.criada_em AS criadaEm, f.encerrada_em AS encerradaEm,
+              m.nome AS meioNome, m.dia_fechamento AS fechamento, m.dia_vencimento AS vencimento, c.icone AS categoriaIcone,
+              COALESCE((SELECT l.valor_centavos FROM lancamentos l WHERE l.conta_fixa_id = f.id AND l.conta_fixa_mes >= f.valor_desde AND ${PODE_SER_CONTA}
+                ORDER BY l.conta_fixa_mes DESC LIMIT 1), f.valor_centavos) AS valor
+       FROM contas_fixas f JOIN meios m ON m.id = f.meio_id LEFT JOIN categorias c ON c.id = f.categoria_id
+       ORDER BY f.dia, f.descricao COLLATE NOCASE`, []);
+    return linhas.map(({ fechamento, vencimento, ...conta }) => ({ ...conta, ciclo: fechamento === null ? null : { diaFechamento: fechamento, diaVencimento: vencimento! } }));
+  }
+
+  /** O que virou estorno, parcelado ou de outra pessoa não conta. A ligação fica guardada: se a pessoa se enganou, ela volta. */
+  pagamentosDeContas(): Promise<PagamentoDeConta[]> {
+    return this.banco.getAllAsync(
+      `SELECT l.conta_fixa_id AS contaId, l.conta_fixa_mes AS mes, l.id AS lancamentoId, c.descricao AS noBanco, c.documento, m.tipo = 'dinheiro' AS emDinheiro
+       FROM lancamentos l JOIN meios m ON m.id = l.meio_id LEFT JOIN compras_do_banco c ON c.lancamento_id = l.id
+       WHERE l.conta_fixa_id IS NOT NULL AND ${PODE_SER_CONTA} ORDER BY l.conta_fixa_mes, l.id`, []);
+  }
+
+  contasDispensadas(): Promise<Ocorrencia[]> {
+    return this.banco.getAllAsync('SELECT conta_id AS contaId, mes FROM contas_dispensadas', []);
+  }
+
+  /** O que já foi lançado e pode ser o pagamento de uma conta. Se veio do banco, com o texto de lá. */
+  gastosSemConta(desde: Dia): Promise<GastoAvulso[]> {
+    return this.banco.getAllAsync<Omit<GastoAvulso, 'noCredito'> & { noCredito: number }>(
+      `SELECT l.id, l.descricao AS nome, COALESCE(c.descricao, l.descricao) AS descricao, c.documento, l.valor_centavos AS valor, l.data AS dia, m.tipo = 'credito' AS noCredito
+       FROM lancamentos l JOIN meios m ON m.id = l.meio_id LEFT JOIN compras_do_banco c ON c.lancamento_id = l.id
+       WHERE l.conta_fixa_id IS NULL AND ${PODE_SER_CONTA} AND l.data >= ? GROUP BY l.id ORDER BY l.data DESC, l.id DESC`, [desde])
+      .then((linhas) => linhas.map((l) => ({ ...l, noCredito: l.noCredito === 1 })));
+  }
+
+  /** `pagamento` é um gasto já lançado que é dela. Sem categoria escolhida, vale a dele. */
+  criarContaFixa(dados: DadosDaContaFixa, pagamento: { lancamentoId: number; mes: Competencia } | null = null): Promise<number> {
+    return this.escrever(async (banco) => {
+      const doGasto = pagamento && await banco.getFirstAsync<{ categoriaId: number | null; data: Dia }>('SELECT categoria_id AS categoriaId, data FROM lancamentos WHERE id = ?', [pagamento.lancamentoId]);
+      const contaId = await inserirConta(banco, { ...dados, categoriaId: dados.categoriaId ?? doGasto?.categoriaId ?? null }, comecaEm(doGasto?.data));
+      if (pagamento) await pagarCom(banco, pagamento.lancamentoId, { contaId, mes: pagamento.mes });
+      return contaId;
+    });
+  }
+
+  /** Um valor novo vale para os próximos meses, e não muda o que já foi pago. */
+  editarContaFixa(id: number, dados: DadosDaContaFixa): Promise<void> {
+    return this.escrever(async (banco) => {
+      const antes = (await this.contasFixas()).find((c) => c.id === id);
+      if (!antes) throw new Error('Esta conta fixa não existe mais.');
+      await banco.runAsync('UPDATE contas_fixas SET descricao = ?, dia = ?, meio_id = ?, categoria_id = ? WHERE id = ?',
+        [dados.descricao, dados.dia, dados.meioId, dados.categoriaId, id]);
+      // Com o dia mais para o fim do mês, o vencimento do mês passado voltaria a contar.
+      const esteMes = competenciaDoDia(hoje());
+      const oPassadoJaNaoConta = venceEm(antes, esteMes) <= hoje() || venceEm(antes, somarMeses(esteMes, -1)) < antes.criadaEm;
+      if (dados.dia !== antes.dia && oPassadoJaNaoConta) await banco.runAsync('UPDATE contas_fixas SET criada_em = MAX(criada_em, ?) WHERE id = ?', [`${esteMes}-01`, id]);
+      if (dados.valor === antes.valor) return;
+      const pago = await banco.getFirstAsync<{ mes: Competencia | null }>(`SELECT MAX(l.conta_fixa_mes) AS mes FROM lancamentos l WHERE l.conta_fixa_id = ? AND ${PODE_SER_CONTA}`, [id]);
+      await banco.runAsync('UPDATE contas_fixas SET valor_centavos = ?, valor_desde = ? WHERE id = ?', [dados.valor, pago?.mes ? somarMeses(pago.mes, 1) : '', id]);
+    });
+  }
+
+  /** A previsão some. O que já foi pago continua nos lançamentos, dizendo de que conta era. */
+  encerrarContaFixa(id: number): Promise<void> {
+    return this.escrever(async (banco) => {
+      const paga = await banco.getFirstAsync(`SELECT 1 FROM lancamentos l WHERE l.conta_fixa_id = ? AND ${PODE_SER_CONTA} LIMIT 1`, [id]);
+      if (paga) await banco.runAsync('UPDATE contas_fixas SET encerrada_em = ? WHERE id = ?', [hoje(), id]);
+      else await banco.runAsync('DELETE FROM contas_fixas WHERE id = ?', [id]);
+    });
+  }
+
+  /** Nestes meses não tem. */
+  dispensarConta(contaId: number, meses: Competencia[]): Promise<void> {
+    return this.escrever(async (banco) => {
+      for (const mes of meses) await banco.runAsync('INSERT OR IGNORE INTO contas_dispensadas (conta_id, mes) VALUES (?, ?)', [contaId, mes]);
+    });
+  }
+
+  voltarAContar({ contaId, mes }: Ocorrencia): Promise<void> {
+    return this.escrever(async (banco) => { await banco.runAsync('DELETE FROM contas_dispensadas WHERE conta_id = ? AND mes = ?', [contaId, mes]); });
+  }
+
+  /** Um gasto já lançado é o pagamento deste mês. */
+  pagarConta(lancamentoId: number, ocorrencia: Ocorrencia): Promise<void> {
+    return this.escrever((banco) => pagarCom(banco, lancamentoId, ocorrencia));
   }
 
   // Preferências
@@ -1568,6 +1697,44 @@ async function gravarDono(banco: Banco, lancamentoId: number, donoId: number | n
   if (donoId !== undefined) await banco.runAsync('UPDATE lancamentos SET pessoa_id = ?, pessoa_escolhida = 1 WHERE id = ?', [donoId, lancamentoId]);
   await banco.runAsync(
     `UPDATE lancamentos SET pessoa_id = NULL, pessoa_escolhida = 0 WHERE id = ? AND meio_id NOT IN (SELECT id FROM meios WHERE tipo = 'credito')`, [lancamentoId]);
+}
+
+/** Só o que o dono do app pagou de uma vez, com o dinheiro dele. */
+const PODE_SER_CONTA = `l.tipo = 'gasto' AND l.quantidade_parcelas = 1 AND l.pessoa_id IS NULL AND (SELECT modalidade FROM meios WHERE id = l.meio_id) IS NULL`;
+
+/** Os vencimentos contam do cadastro em diante. Com o primeiro pagamento mais para a frente, a partir dele. */
+const comecaEm = (pagaEm?: Dia): Dia => (pagaEm && pagaEm > hoje() ? pagaEm : hoje());
+
+async function inserirConta(banco: Banco, { descricao, valor, dia, meioId, categoriaId }: DadosDaContaFixa, criadaEm: Dia): Promise<number> {
+  const { lastInsertRowId } = await banco.runAsync(
+    'INSERT INTO contas_fixas (descricao, valor_centavos, dia, meio_id, categoria_id, criada_em) VALUES (?, ?, ?, ?, ?, ?)',
+    [descricao, valor, dia, meioId, categoriaId, criadaEm]);
+  return lastInsertRowId;
+}
+
+/** Se o mês já tem outro pagamento, este fica como um gasto qualquer. */
+async function ligarAConta(banco: Banco, lancamentoId: number, { contaId, mes }: Ocorrencia): Promise<void> {
+  // O que era o pagamento e deixou de servir, por ser de outra pessoa ou parcelado, não segura mais o mês.
+  await banco.runAsync(`UPDATE lancamentos AS l SET conta_fixa_id = NULL, conta_fixa_mes = NULL WHERE l.conta_fixa_id = ? AND l.conta_fixa_mes = ? AND NOT (${PODE_SER_CONTA})`, [contaId, mes]);
+  await banco.runAsync(
+    `UPDATE OR IGNORE lancamentos AS l SET conta_fixa_id = ?, conta_fixa_mes = ?
+     WHERE id = ? AND ${PODE_SER_CONTA} AND EXISTS (SELECT 1 FROM contas_fixas WHERE id = ?)`, [contaId, mes, lancamentoId, contaId]);
+  await banco.runAsync('DELETE FROM contas_dispensadas WHERE conta_id = ?1 AND mes = ?2 AND EXISTS (SELECT 1 FROM lancamentos WHERE conta_fixa_id = ?1 AND conta_fixa_mes = ?2)', [contaId, mes]);
+}
+
+/** Quando foi a pessoa que disse que este é o pagamento, não dá para deixar de ligar calado. */
+async function pagarCom(banco: Banco, lancamentoId: number, ocorrencia: Ocorrencia): Promise<void> {
+  await ligarAConta(banco, lancamentoId, ocorrencia);
+  const ligou = await banco.getFirstAsync('SELECT 1 FROM lancamentos WHERE id = ? AND conta_fixa_id = ? AND conta_fixa_mes = ?', [lancamentoId, ocorrencia.contaId, ocorrencia.mes]);
+  if (!ligou) throw new Error('Este gasto não pode pagar a conta. Ele é de outra pessoa, é parcelado, ou o mês já foi pago.');
+}
+
+async function gravarConta(banco: Banco, lancamentoId: number, { contaFixa, ...dados }: DadosDoLancamento): Promise<void> {
+  if (contaFixa === null) await banco.runAsync('UPDATE lancamentos SET conta_fixa_id = NULL, conta_fixa_mes = NULL WHERE id = ?', [lancamentoId]);
+  if (!contaFixa) return;
+  const ocorrencia = contaFixa !== 'nova' ? contaFixa
+    : { contaId: await inserirConta(banco, { ...dados, dia: Number(dados.data.slice(8)) }, comecaEm(dados.data)), mes: competenciaDoDia(dados.data) };
+  await ligarAConta(banco, lancamentoId, ocorrencia);
 }
 
 /** O final que o banco diz ou, sem ele, o que a foto leu. Pelo celular, o papel pode trazer um número que não é o do cartão. */

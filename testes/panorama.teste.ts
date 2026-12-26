@@ -12,6 +12,9 @@ describe('panorama', () => {
     totalDaFatura: async (id: number, c: string) => (id === 1 && c === '2026-12' ? 0 : 100),
     parteDosOutros: async () => 0,
     faturaEstaPaga: async () => paga,
+    contasFixas: async () => [],
+    pagamentosDeContas: async () => [],
+    contasDispensadas: async () => [],
   }) as unknown as Repositorio;
 
   it('põe na frente a fatura fechada que falta pagar', async () => {

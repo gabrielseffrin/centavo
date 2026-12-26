@@ -830,10 +830,10 @@ it('migração 9: o que já havia continua igual', async () => {
   const tabelas = ['meios', 'entradas_fixas', 'investimentos', 'registros_de_investimento', 'pluggy_conexoes', 'pluggy_contas'];
   const foto = () => Promise.all(tabelas.map((t) => antigo.getAllAsync<Campos>(`SELECT * FROM ${t} ORDER BY rowid`, [])));
   const doAntigo = new Repositorio(antigo);
-  const [antes, resumoAntes] = [await foto(), await resumo(doAntigo, null, HOJE)];
+  const antes = await foto();
   await migrar(antigo);
   expect(await foto()).toMatchObject(antes);
-  expect(await resumo(doAntigo, null, HOJE)).toEqual(resumoAntes);
+  expect(await resumo(doAntigo, null, HOJE)).toMatchObject({ entra: 500000, sai: 0, guardado: -10500, sobra: 510500, aPagar: { itens: [], total: 0 } });
   expect((await carteira(doAntigo)).total).toBe(153000);
   // A primeira abertura busca na hora, sem esperar o intervalo.
   expect([await doAntigo.preferencia('busca-do-banco'), await doAntigo.preferencia('ultimo-backup')]).toEqual([null, '2026-12-01']);
