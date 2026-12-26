@@ -40,7 +40,7 @@ export class MuitasTentativas extends Error {
 }
 export class BiometriaInvalidada extends Error {
   constructor() {
-    super('As digitais ou o rosto deste aparelho mudaram. Entre com a senha para reativar a biometria.');
+    super('As digitais ou o rosto deste aparelho mudaram. Entre com a senha e ligue a biometria de novo em Ajustes.');
   }
 }
 /** O Android não entregou a leitura. */
