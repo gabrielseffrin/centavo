@@ -1,0 +1,58 @@
+# O mesmo que se roda antes de publicar, a cada envio. Não usa segredo nenhum: não compila o APK nem publica na Expo.
+name: Confere
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# Um envio novo no mesmo ramo dispensa a conferência do anterior.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPO_NO_TELEMETRY: 1
+
+jobs:
+  codigo:
+    name: Tipos, estilo e testes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # As ações ficam presas pelo código do commit, porque uma etiqueta pode mudar de dono.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      # Sem os scripts dos pacotes: nada aqui precisa deles.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      # Sem o programa, os testes do cofre e do backup seriam pulados em silêncio.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends sqlcipher
+      # Os tipos das rotas são gerados: sem eles, um link para uma tela que não existe passaria.
+      - run: npx expo customize tsconfig.json && git diff --exit-code
+      - run: npm run tipos
+      - run: npx eslint src plugins testes ferramentas app.config.ts --max-warnings 0
+      - run: npm test
+
+  pacote:
+    name: Pacote do app sem dado pessoal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      # Segunda barreira: a primeira é a dos ganchos, que para antes de o código ficar público.
+      - run: git ls-files -z | xargs -0 node ferramentas/sem-dados-pessoais.mjs
+      - run: npx expo export --platform android && node ferramentas/sem-dados-pessoais.mjs dist

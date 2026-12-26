@@ -53,5 +53,6 @@ yarn-error.*
 /testes
 /ferramentas
 /.githooks
+/.github
 /vitest.config.mts
 /eslint.config.js

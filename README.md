@@ -1,5 +1,7 @@
 # Centavo
 
+[![Confere](https://github.com/gabrielseffrin/centavo/actions/workflows/confere.yml/badge.svg)](https://github.com/gabrielseffrin/centavo/actions/workflows/confere.yml)
+
 Controle financeiro pessoal para Android. Os dados ficam cifrados no aparelho: não há servidor, conta nem analytics. A conexão com o banco, pela Pluggy, é opcional, e o Android barra qualquer outro endereço.
 
 ## Rodar
@@ -15,6 +17,8 @@ Precisa do Node 24 (`.nvmrc`).
 | `npx eas-cli build -p android --profile teste` | Gera o `Centavo (teste)`, que recebe correções pela internet. |
 | `npm test` | Roda os testes. Cofre e backup usam o programa `sqlcipher` (`sudo apt install sqlcipher`, ou `SQLCIPHER_BIN`); sem ele, são pulados. |
 | `npm run tipos` | Confere os tipos do app e dos testes. |
+
+A cada envio, o GitHub roda tipos, estilo, testes e a trava de dados pessoais, e monta o pacote do app (`.github/workflows/confere.yml`). Ele não usa segredo nenhum, não compila o APK nem publica na Expo.
 
 As três versões têm identificadores diferentes e não compartilham dados. A de uso diário só alcança `api.pluggy.ai`. A de teste também alcança `u.expo.dev` e `assets.eascdn.net`, para se atualizar. A de desenvolvimento não tem essa trava, porque fala com o Metro.
 
@@ -47,7 +51,7 @@ O código é público, e a Expo recebe uma parte dele. `ferramentas/sem-dados-pe
 cp .githooks/* .git/hooks/
 ```
 
-Com ela, o commit e o push param quando acham algo. Em `.git/termos-pessoais`, que nunca é enviado, dá para listar palavras suas, uma por linha. A trava não reconhece tudo: valores, datas e nomes fora da lista passam. Nos testes, use só papéis inventados, nunca uma nota real com o nome trocado.
+Com ela, o commit e o push param quando acham algo. Em `.git/termos-pessoais`, que nunca é enviado, dá para listar palavras suas, uma por linha. O GitHub roda a mesma trava, mas ali o código já é público: quem protege são os ganchos. A trava não reconhece tudo: valores, datas e nomes fora da lista passam. Nos testes, use só papéis inventados, nunca uma nota real com o nome trocado.
 
 Atualização do app de teste, também conferida antes de sair:
 
