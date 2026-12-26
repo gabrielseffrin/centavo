@@ -685,6 +685,50 @@ describe('o que entra', () => {
     expect(await repo.totalDaFatura(cartao, '2027-01')).toBe(1000);
   });
 
+  it('o estorno vai para a categoria das compras da mesma loja, e sem ela fica em Estorno', async () => {
+    await ligar();
+    const nomes = new Map((await repo.categorias()).map((c) => [c.id, c.nome]));
+    const devolvidas = async () => (await novas()).filter((c) => c.tipo === 'receita').map((c) => [c.descricao, nomes.get(c.dados.categoriaId ?? 0) ?? null]);
+    const devolvida = (descricao: string, ramo: string | null = null) => compra({ tipo: 'receita', descricao, valor: 250, ramo });
+    await repo.criarLancamento(manual({ descricao: 'Pão da manhã', categoriaId: 6 }));
+    const doDia = [compra(), devolvida('PADARIA DO LARGO', '5812'), devolvida('SUPERM BOA ESQUINA', '5411'), devolvida('LOJA SEM RAMO')];
+    await receber(doDia);
+    expect(await devolvidas()).toEqual([['PADARIA DO LARGO', 'Lazer'], ['SUPERM BOA ESQUINA', 'Mercado'], ['LOJA SEM RAMO', 'Estorno']]);
+  });
+
+  it('o estorno vai para a categoria da própria compra devolvida, mesmo em loja que vende de tudo', async () => {
+    await ligar();
+    const nomes = new Map((await repo.categorias()).map((c) => [c.nome, c.id]));
+    const doDia = [compra({ descricao: 'MERCADO DO MUNDO', valor: 80000, data: '2026-12-02' }), compra({ descricao: 'MERCADO DO MUNDO', valor: 3000, data: '2026-12-05' })];
+    await receber(doDia);
+    for (const c of (await novas()).reverse()) await repo.lancarCompra(c, { ...c.dados, categoriaId: nomes.get(c.valor === 80000 ? 'Casa' : 'Saúde')! });
+    const volta = async (valor: number) => {
+      const chegou = compra({ tipo: 'receita', descricao: 'MERCADO DO MUNDO', valor, data: '2026-12-12' });
+      await receber([...doDia, chegou]);
+      doDia.push(chegou);
+      return (await novas()).find((c) => c.valor === valor)!;
+    };
+    const inteira = await volta(80000);
+    expect(inteira.dados.categoriaId).toBe(nomes.get('Casa'));
+    expect((await volta(1111)).dados.categoriaId).toBe(nomes.get('Saúde'));
+
+    // O estorno antigo, de quando todos iam para "Estorno", não prende os próximos.
+    await repo.lancarCompra(inteira, { ...inteira.dados, categoriaId: nomes.get('Estorno')! });
+    expect((await volta(2222)).dados.categoriaId).toBe(nomes.get('Saúde'));
+  });
+
+  it('o estorno de uma conta fixa volta para a categoria dela, sem levar o nome', async () => {
+    await ligar();
+    const lazer = (await repo.categorias()).find((c) => c.nome === 'Lazer')!.id;
+    const contaId = await repo.criarContaFixa({ descricao: 'Filmes em casa', valor: 4000, dia: 5, meioId: cartao, categoriaId: lazer });
+    const cobrada = compra({ descricao: 'FILMES', valor: 4000, data: '2026-12-05' });
+    await receber([cobrada]);
+    const [chegou] = await novas();
+    await repo.lancarCompra(chegou!, { ...chegou!.dados, descricao: 'Filmes em casa', categoriaId: lazer, contaFixa: { contaId, mes: '2026-12' } });
+    await receber([cobrada, compra({ tipo: 'receita', descricao: 'FILMES', valor: 1500, data: '2026-12-15' })]);
+    expect((await novas()).map((c) => [c.dados.descricao, c.dados.categoriaId])).toEqual([['Filmes', lazer]]);
+  });
+
   it('sem o valor em reais, o lançamento abre zerado e pede o valor', async () => {
     await ligar();
     await receber([compra({ motivo: 'moeda', valor: 1353 })]);

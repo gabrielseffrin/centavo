@@ -5,7 +5,7 @@ import { comoPagamentoDe, contaDoGasto, nomeDaOcorrencia, ocorrenciaDe } from '@
 import { aceitar, emAberto, type Candidato } from '@/dados/entradas';
 import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
-  ehCartao, ehConta, ehConvenio, MUDOU_NO_BANCO, type Cartao, type Categoria, type Cobranca, type ContaGravada, type Convenio, type DadosDoLancamento, type EntradaFixa,
+  cobraDepois, ehCartao, ehConta, ehConvenio, MUDOU_NO_BANCO, type Cartao, type Categoria, type Cobranca, type ContaGravada, type Convenio, type DadosDoLancamento, type EntradaFixa,
   type EntradaRecebida, type Lancamento, type Meio, type Pessoa,
 } from '@/dados/repositorio';
 import { parecidos, type Lancado } from '@/dominio/comprasDoBanco';
@@ -123,7 +123,9 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   // Quem já saiu da lista continua podendo aparecer no que era seu, até na devolução que chega depois.
   const jaEra = existente?.donoId ? { id: existente.donoId, nome: existente.donoNome! } : compra?.sugerido;
   const podemSer = jaEra && !pessoas.some((p) => p.id === jaEra.id) ? [...pessoas, jaEra] : pessoas;
-  const daVez = categorias.filter((c) => c.tipo === dados.tipo);
+  // Receita no cartão ou no convênio é estorno: abate a categoria do que foi devolvido.
+  const estorno = dados.tipo === 'receita' && !!meio && cobraDepois(meio);
+  const daVez = categorias.filter((c) => (estorno ? c.tipo === 'gasto' || c.nome === 'Estorno' || c.id === (existente ?? aoAbrir?.dados)?.categoriaId : c.tipo === dados.tipo));
   // Quem troca entre gasto e receita pode ter deixado escolhida uma que não é deste tipo.
   const categoria = daVez.find((c) => c.id === dados.categoriaId);
   const entrada = aoAbrir && emAberto(aoAbrir) ? aoAbrir : null;
@@ -171,7 +173,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       ...dados,
       parcelas,
       categoriaId: categoria?.id ?? null,
-      descricao: dados.descricao.trim() || categoria?.nome || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
+      descricao: dados.descricao.trim() || (estorno && categoria?.tipo === 'gasto' ? `Estorno de ${categoria.nome}` : categoria?.nome) || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
       contaFixa: podeSerConta || dados.contaFixa === null ? dados.contaFixa : undefined,
     };
     const parecida = await contaParecida(prontos.descricao);
@@ -429,7 +431,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         </Secao>
       ) : null}
 
-      <Secao titulo="Categoria">
+      <Secao titulo={estorno ? 'Categoria da compra devolvida' : 'Categoria'}>
         <Escolha valor={dados.categoriaId} aoEscolher={(c) => mudar({ categoriaId: c === dados.categoriaId ? null : c })}
           opcoes={daVez.map((c) => ({ valor: c.id, rotulo: c.nome, icone: c.icone }))} />
       </Secao>

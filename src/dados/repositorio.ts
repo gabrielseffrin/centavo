@@ -1419,13 +1419,21 @@ export class Repositorio {
 
   /**
    * Os nomes e as categorias que a pessoa deu ao que o banco chama de outro jeito, do mais recente ao mais antigo. O nome
-   * de uma conta fixa é só do pagamento dela, e não de tudo o que se compra no mesmo lugar.
+   * de uma conta fixa é só do pagamento dela, e não de tudo o que se compra no mesmo lugar: por isso vem marcado.
    */
-  nomesDados(): Promise<{ doBanco: string; noCartao: number; descricao: string; categoriaId: number | null; tipo: TipoDeLancamento }[]> {
+  nomesDados(): Promise<{ doBanco: string; noCartao: number; descricao: string; categoriaId: number | null; tipo: TipoDeLancamento; daConta: 0 | 1 }[]> {
     return this.banco.getAllAsync(
-      `SELECT c.descricao AS doBanco, m.tipo = 'credito' AS noCartao, l.descricao, l.categoria_id AS categoriaId, l.tipo
+      `SELECT c.descricao AS doBanco, m.tipo = 'credito' AS noCartao, l.descricao, l.categoria_id AS categoriaId, l.tipo, l.conta_fixa_id IS NOT NULL AS daConta
        FROM compras_do_banco c JOIN lancamentos l ON l.id = c.lancamento_id JOIN meios m ON m.id = c.meio_id
-       WHERE l.conta_fixa_id IS NULL ORDER BY l.id DESC`, []);
+       ORDER BY l.id DESC`, []);
+  }
+
+  /** A categoria de cada lançamento que o banco também mostra, inclusive o pagamento de conta fixa. */
+  async categoriasDoQueVeioDoBanco(): Promise<Map<number, number>> {
+    const linhas = await this.banco.getAllAsync<{ id: number; categoriaId: number }>(
+      `SELECT id, categoria_id AS categoriaId FROM lancamentos
+       WHERE categoria_id IS NOT NULL AND id IN (SELECT lancamento_id FROM compras_do_banco)`, []);
+    return new Map(linhas.map((l) => [l.id, l.categoriaId]));
   }
 
   /** `aoAbrir` é a compra como a tela a mostrou: se o banco ou a pessoa mudou algo desde então, ela precisa ver antes. */

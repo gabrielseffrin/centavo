@@ -4,7 +4,7 @@ import type { CompraDoBanco, DadosDoLancamento, Pessoa, Repositorio } from '@/da
 import { chaveDoNome, mesmaNoBanco, nomeDaLoja, parecidos, vizinhas, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
 import type { Reconhecida } from '@/dominio/contasFixas';
 import { diasEntre, hoje } from '@/dominio/datas';
-import { donosDasDevolucoes } from '@/dominio/devolucoes';
+import { comprasDevolvidas } from '@/dominio/devolucoes';
 import { formatarReais } from '@/dominio/dinheiro';
 import { entreContasProprias, FOLGA_DO_SALARIO, podeSerSalario } from '@/dominio/entradas';
 import { somarDias } from '@/dominio/periodo';
@@ -88,9 +88,9 @@ function umaVezPorNome<T>(calcular: (nome: string) => T): (nome: string) => T {
 
 /** As compras do banco, com o que o app sugere para cada uma. Nada aqui é gravado. */
 export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLancar[]> {
-  const [compras, nomes, categorias, meios, pessoas] = await Promise.all(
-    [repo.comprasDoBanco(), repo.nomesDados(), repo.categorias(), repo.meios(), repo.nomesDasPessoas()]);
-  const devolucoes = donosDasDevolucoes(compras);
+  const [compras, nomes, categorias, meios, pessoas, categoriasDadas] = await Promise.all(
+    [repo.comprasDoBanco(), repo.nomesDados(), repo.categorias(), repo.meios(), repo.nomesDasPessoas(), repo.categoriasDoQueVeioDoBanco()]);
+  const devolucoes = comprasDevolvidas(compras);
   const [chave, loja, entrada] = [umaVezPorNome(chaveDoNome), umaVezPorNome(nomeDaLoja), umaVezPorNome(nomeDaEntrada)];
   const diz = umaVezPorNome((descricao) => chaveDeQuemCobra(descricao) !== null);
   /** "PIX RECEBIDO" e "PAG BOLETO" podem ser de qualquer um: o nome que a pessoa deu ao de ontem não serve para o de hoje. */
@@ -98,8 +98,11 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
     if (noCartao || (tipo === 'gasto' && diz(descricao))) return `${tipo} ${chave(descricao)}`;
     return tipo === 'gasto' || quemPagou(descricao) === '' ? null : `entrada ${chaveDoNome(entrada(descricao))}`;
   }
-  const conhecidas = new Map([...nomes].reverse().map((n) => [comoSeChama(n.tipo, n.noCartao === 1, n.doBanco), n]));
+  const conhecidas = new Map(nomes.filter((n) => !n.daConta).reverse().map((n) => [comoSeChama(n.tipo, n.noCartao === 1, n.doBanco), n]));
   conhecidas.delete(null);
+  /** Para o estorno, só a categoria interessa, e a da conta fixa também serve. */
+  const categoriaDaLoja = new Map([...nomes].reverse().filter((n) => n.tipo === 'gasto' && n.categoriaId !== null).map((n) => [comoSeChama(n.tipo, n.noCartao === 1, n.doBanco), n.categoriaId]));
+  const idDe = (tipo: string, nome: string | null) => categorias.find((c) => c.tipo === tipo && c.nome === nome)?.id ?? null;
   const pertoDe = vizinhas(compras);
   const primeiro = compras.filter((c) => c.situacao === 'nova').at(-1)?.dia;
   const [livres, candidatos, fixas] = await Promise.all([primeiro ? repo.lancamentosLivres(somarDias(primeiro, -60)) : [], lerCandidatos(repo, compras, hoje()), lerContas(repo)]);
@@ -107,15 +110,20 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
 
   return Promise.all(compras.map(async (compra) => {
     const conhecida = conhecidas.get(comoSeChama(compra.tipo, compra.noCredito, compra.descricao));
-    const sugerida = entrouNaConta(compra) ? categoriaDaEntrada(compra) : compra.tipo === 'receita' ? 'Estorno' : categoriaDoRamo(compra.ramo);
+    const estorno = compra.tipo === 'receita' && !entrouNaConta(compra);
+    const devolvida = devolucoes.get(compra.id);
+    // O estorno abate a categoria da compra devolvida ou, sem ela, a das outras compras da mesma loja.
+    const daCompraDevolvida = !estorno ? null : categoriasDadas.get(devolvida?.lancamentoId ?? 0)
+      ?? categoriaDaLoja.get(comoSeChama('gasto', compra.noCredito, compra.descricao)) ?? null;
+    const doRamo = estorno ? idDe('gasto', categoriaDoRamo(compra.ramo)) : null;
+    const sugerida = entrouNaConta(compra) ? categoriaDaEntrada(compra) : estorno ? 'Estorno' : categoriaDoRamo(compra.ramo);
     const dados: DadosDoLancamento = {
       tipo: compra.tipo, valor: compra.motivo === 'moeda' ? 0 : compra.valor, data: compra.dia, meioId: compra.meioId, parcelas: compra.parcelas, ajusteFatura: 0,
       descricao: conhecida?.descricao ?? (entrouNaConta(compra) ? entrada : loja)(compra.descricao),
-      categoriaId: conhecida?.categoriaId ?? categorias.find((c) => c.tipo === compra.tipo && c.nome === sugerida)?.id ?? null,
+      categoriaId: daCompraDevolvida ?? conhecida?.categoriaId ?? doRamo ?? idDe(compra.tipo, sugerida),
     };
     const semConta = { descricao: dados.descricao, categoriaId: dados.categoriaId };
-    const daCompra = devolucoes.get(compra.id);
-    const seria = (daCompra === undefined ? compra.donoDoFinal : daCompra) ?? null;
+    const seria = (devolvida === undefined ? compra.donoDoFinal : devolvida.donoId) ?? null;
     const donoId = compra.lancamentoId ? compra.donoDoLancado : seria;
     const dono = { donoId, donoNome: pessoas.get(donoId ?? 0) ?? null, parteDeNome: pessoas.get(compra.parteDe ?? 0) ?? null, sugerido: seria === null ? null : { id: seria, nome: pessoas.get(seria)! } };
     const podeSer = emAberto(compra) ? candidatos.de(compra) : [];
