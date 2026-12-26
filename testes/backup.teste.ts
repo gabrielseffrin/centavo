@@ -5,7 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { arquivoDoBanco, caminhoDe } from '@/seguranca/arquivos';
 import * as cofre from '@/seguranca/cofre';
 import { BackupIlegivel, gerarBackup, limparBackupsTemporarios, restaurarBackup } from '@/seguranca/backup';
+import { backupGerado, lerBackupFeito } from '@/dados/backupFeito';
 import { Repositorio } from '@/dados/repositorio';
+import { hoje } from '@/dominio/datas';
 import { agrupar } from '@/dominio/comprasDoBanco';
 import { acompanhar } from '@/dominio/investimento';
 import { File, Paths } from './falsos/expo-file-system';
@@ -61,7 +63,9 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     const historicoAntes = await historico(repo);
     const comprasAntes = await repo.comprasDoBanco();
     const [partesAntes, donosAntes] = [await repo.partesDasFaturas(), await repo.donosDosFinais()];
+    await backupGerado(repo, '2026-12-10');
     const arquivo = await gerarBackup(repo, "x'00' senha do backup");
+    expect(await lerBackupFeito(repo)).toEqual({ ultimo: null, porConfirmar: '2026-12-10' });
     expect(await repo.chavesDaPluggy()).toMatchObject({ clientSecret: 'SEGREDO-VISIVEL' });
     expect(fs.readFileSync(fileURLToPath(arquivo.uri)).includes('CARTAO-VISIVEL')).toBe(false);
     expect((await repo.meios()).length).toBe(1);
@@ -76,6 +80,8 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     expect(await cofre.estadoDoCofre()).toBe('novo');
 
     const volta = new Repositorio(await restaurarBackup(arquivo, "x'00' senha do backup", 'senha nova'));
+    // O arquivo que a pessoa acabou de abrir é o backup que ela tem.
+    expect(await lerBackupFeito(volta)).toEqual({ ultimo: hoje(), porConfirmar: null });
     expect(await volta.totalDaFatura(cartao, '2027-01')).toBe(30001);
     expect((await volta.saidasDesde('2027-01-01')).length).toBe(10);
     expect(acompanhar((await volta.investimentos())[0]!.registros).rendimento).toBe(200000);

@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
+import { lerBackupFeito } from '@/dados/backupFeito';
 import { descartarRascunhos } from '@/dados/rascunho';
 import { ehConvenio } from '@/dados/repositorio';
 import { diaCurto } from '@/dominio/datas';
@@ -20,10 +21,12 @@ export default function Ajustes() {
   const [biometria, setBiometria] = useState(false);
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [testando, setTestando] = useState(false);
-  const ultimoBackup = useConsulta(async (r) => ({ dia: await r.preferencia('ultimo-backup') }));
+  const ultimoBackup = useConsulta(lerBackupFeito);
   const convenio = useConsulta(async (r) => (await r.meios()).find(ehConvenio) ?? null);
   const pluggy = useConsulta(async (r) => ({ ligada: (await r.chavesDaPluggy()) !== null, bancos: (await r.conexoes()).map((c) => c.instituicao).join(', ') }));
   useEffect(() => { void biometriaAtiva().then(setBiometria); }, []);
+  const aberta = useRef(true);
+  useEffect(() => { aberta.current = true; return () => { aberta.current = false; }; }, []);
 
   async function testarInternet() {
     setTestando(true);
@@ -45,8 +48,10 @@ export default function Ajustes() {
       return;
     }
     await conferirSenha(senha);
+    // Conferir demora, e o app pode ter trancado no meio: a pergunta apareceria por cima da tela de senha.
+    if (!aberta.current) return;
     const certeza = await confirmar('Apagar tudo deste aparelho?',
-      'Lançamentos, cartões, investimentos e senha serão apagados e não há como desfazer. Backups que você guardou fora daqui continuam valendo.', 'Apagar tudo');
+      'Lançamentos, cartões, investimentos e senha serão apagados e não há como desfazer.', 'Apagar tudo');
     if (!certeza) return setPedido(null);
     await trancar();
     await apagarTudo();
@@ -61,7 +66,7 @@ export default function Ajustes() {
         <Cartela>
           {aparelhoTemBiometria() ? (
             <Linha icone="finger-print-outline" titulo="Abrir com biometria"
-              detalhe="Uma digital nova no celular desativa esta opção até você digitar a senha."
+              detalhe="Uma digital nova no celular desliga esta opção."
               direita={<Interruptor rotulo="Abrir com biometria" ligado={biometria} aoMudar={mudarBiometria} />} />
           ) : null}
           <Linha icone="key-outline" titulo="Trocar senha" aoTocar={() => router.push('/senha')} direita={<Icone nome="chevron-forward" />} />
@@ -84,7 +89,7 @@ export default function Ajustes() {
       <Secao titulo="Dados">
         <Cartela>
           <Linha icone="archive-outline" titulo="Fazer backup" aoTocar={() => router.push('/backup')} direita={<Icone nome="chevron-forward" />}
-            detalhe={ultimoBackup?.dia ? `Último em ${diaCurto(ultimoBackup.dia)}` : 'Nenhum feito ainda'} />
+            detalhe={ultimoBackup?.porConfirmar ? `Gerado em ${diaCurto(ultimoBackup.porConfirmar)}. Diga no Resumo se guardou.` : ultimoBackup?.ultimo ? `Último em ${diaCurto(ultimoBackup.ultimo)}` : 'Nenhum guardado ainda'} />
           <Linha icone="pricetags-outline" titulo="Categorias e limites" aoTocar={() => router.push('/categorias')} direita={<Icone nome="chevron-forward" />} />
           <Linha icone="grid-outline" titulo="Exportar para planilha" aoTocar={() => router.push('/planilha')} direita={<Icone nome="chevron-forward" />}
             detalhe="Um arquivo sem senha, para o Excel ou o Google Planilhas" />
@@ -113,6 +118,7 @@ function PedirSenha({ motivo, aoConfirmar, aoCancelar }: {
     <Cartela style={{ paddingVertical: espaco.m, gap: espaco.p }}>
       <CampoDeSenha autoFocus rotulo={motivo === 'biometria' ? 'Digite a senha para ativar a biometria' : 'Digite a senha para apagar tudo'}
         value={senha} onChangeText={setSenha} erro={erro} />
+      {motivo === 'apagar' ? <Texto tipo="nota" cor="suave">Se vai restaurar um backup, tenha antes à mão o arquivo e a senha dele.</Texto> : null}
       <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
         <Botao titulo="Cancelar" tipo="vazado" aoTocar={aoCancelar} desativado={ocupado} />
         <Botao titulo="Continuar" tipo={motivo === 'apagar' ? 'perigo' : 'vazado'} aoTocar={confirmarSenha} ocupado={ocupado} desativado={senha === ''} />

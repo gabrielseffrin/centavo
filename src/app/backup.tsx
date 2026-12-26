@@ -1,6 +1,7 @@
 import { shareAsync } from 'expo-sharing';
 import { useState } from 'react';
 import { View } from 'react-native';
+import { backupGerado } from '@/dados/backupFeito';
 import { hoje } from '@/dominio/datas';
 import { problemaDaSenha } from '@/dominio/senha';
 import { gerarBackup } from '@/seguranca/backup';
@@ -23,8 +24,8 @@ export default function FazerBackup() {
     setOcupado(true);
     try {
       const arquivo = await gerarBackup(repo, senha);
-      await repo.guardarPreferencia('ultimo-backup', hoje());
-      // Compartilhar tira o app da tela, e ele tranca; o arquivo já está pronto.
+      // Compartilhar tira o app da tela, e ele tranca. A pergunta fica para a volta, no Resumo.
+      await backupGerado(repo, hoje());
       await shareAsync(arquivo.uri, { mimeType: 'application/octet-stream', dialogTitle: 'Guardar backup do Centavo' });
     } catch (e) {
       setErro(mensagemDe(e));
