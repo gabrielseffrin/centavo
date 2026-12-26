@@ -75,6 +75,7 @@ function preencher(nota: NotaLida, contexto: Contexto) {
     parcelas: nota.parcelas.valor ?? digitado.parcelas ?? 1,
     ajusteFatura: meio && meio.id === digitado.meioId ? digitado.ajusteFatura ?? 0 : 0,
     ...(digitado.pessoaId === undefined ? {} : { pessoaId: digitado.pessoaId }),
+    ...(digitado.contaFixa === undefined ? {} : { contaFixa: digitado.contaFixa }),
   };
   const conferir: AConferir = {
     valor: 'candidatos' in nota.total ? (digitado.valor ? undefined : pergunta(nota.total))

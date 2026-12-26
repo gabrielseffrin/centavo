@@ -22,7 +22,7 @@ export function descricaoDaFatura({ cartao, competencia, situacao }: Fatura, hoj
 
 /** A barra mostra quanto do ciclo já passou: perto do fim, vale esperar o fechamento. */
 export function LinhaDeFatura({ fatura, hoje }: { fatura: Fatura; hoje: Dia }) {
-  const { cartao, competencia, total, meu, situacao, salario } = fatura;
+  const { cartao, competencia, total, meu, previsto, situacao, salario } = fatura;
   return (
     <Pressable accessibilityRole="button"
       onPress={() => router.push({ pathname: '/meio/[id]', params: { id: cartao.id, fatura: competencia } })}
@@ -35,6 +35,7 @@ export function LinhaDeFatura({ fatura, hoje }: { fatura: Fatura; hoje: Dia }) {
         {situacao === 'aberta' ? <Barra fracao={andamentoDoCiclo(competencia, cartao.ciclo, hoje)} /> : null}
         <View>
           <Texto tipo="nota" cor={situacao === 'vencida' ? 'alerta' : 'suave'}>{descricaoDaFatura(fatura, hoje)}</Texto>
+          {previsto > 0 ? <Texto tipo="nota" cor="suave">{`Mais ${formatarReais(previsto)} previstos até fechar`}</Texto> : null}
           {meu !== total ? <Texto tipo="nota" cor="suave">{`Sua parte: ${formatarReais(meu)}`}</Texto> : null}
           {salario ? <Texto tipo="nota" cor="suave">{`Sai do salário de ${diaCurto(salario)}`}</Texto> : null}
         </View>

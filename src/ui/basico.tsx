@@ -274,15 +274,15 @@ export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher }
   );
 }
 
-export function Linha({ icone, titulo, detalhe, direita, aoTocar }: {
-  icone?: string; titulo: string; detalhe?: string; direita?: ReactNode; aoTocar?: () => void;
+export function Linha({ icone, titulo, linhasDoTitulo = 1, detalhe, alerta = false, direita, aoTocar }: {
+  icone?: string; titulo: string; linhasDoTitulo?: number; detalhe?: string; alerta?: boolean; direita?: ReactNode; aoTocar?: () => void;
 }) {
   const conteudo = (
     <>
       {icone ? <Icone nome={icone} /> : null}
       <View style={{ flex: 1 }}>
-        <Texto tipo="forte" numberOfLines={1}>{titulo}</Texto>
-        {detalhe ? <Texto tipo="nota" cor="suave" numberOfLines={3}>{detalhe}</Texto> : null}
+        <Texto tipo="forte" numberOfLines={linhasDoTitulo}>{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor={alerta ? 'alerta' : 'suave'} numberOfLines={3}>{detalhe}</Texto> : null}
       </View>
       {direita}
     </>

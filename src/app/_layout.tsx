@@ -70,6 +70,7 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
       <Stack.Screen name="meio/pessoas" options={{ title: 'Quem usa este cartão' }} />
       <Stack.Screen name="acerto" options={{ presentation: 'modal', title: '' }} />
       <Stack.Screen name="entrada" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="conta-fixa" options={{ presentation: 'modal' }} />
       <Stack.Screen name="convenio" options={{ presentation: 'modal', title: 'Convênio' }} />
       <Stack.Screen name="investimento/editar" options={{ presentation: 'modal' }} />
       <Stack.Screen name="investimento/registro" options={{ presentation: 'modal' }} />

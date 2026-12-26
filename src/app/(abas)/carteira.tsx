@@ -1,6 +1,8 @@
 import { router } from 'expo-router';
+import { lerContas } from '@/dados/contas';
 import { caiNaConta } from '@/dados/panorama';
 import { ehCartao, ehConvenio, type Meio } from '@/dados/repositorio';
+import { proximoVencimento } from '@/dominio/contasFixas';
 import { diaCurto, hoje } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { proximoPagamento } from '@/dominio/periodo';
@@ -23,7 +25,11 @@ export default function Carteira() {
   const meios = useConsulta((r) => r.meios());
   const entradas = useConsulta((r) => r.entradasFixas());
   const saldos = useConsulta((r) => r.saldosDosVales());
-  if (!meios || !entradas || !saldos) return null;
+  const contas = useConsulta(async (r) => {
+    const { todas, respondida } = await lerContas(r);
+    return todas.filter((c) => !c.encerradaEm).map((c) => ({ ...c, proxima: proximoVencimento(c, respondida, agora) }));
+  }, [agora]);
+  if (!meios || !entradas || !saldos || !contas) return null;
 
   const salarios = entradas.filter(caiNaConta);
   const descrever = (meio: Meio) => {
@@ -54,6 +60,17 @@ export default function Carteira() {
           ))}
           <Botao titulo={salarios.length === 0 ? 'Informar salário' : 'Adicionar entrada fixa'} tipo="vazado" aoTocar={() => router.push('/entrada')} />
         </Cartela>
+      </Secao>
+      <Secao titulo="Contas fixas">
+        <Cartela>
+          {contas.map((c) => (
+            <Linha key={c.id} icone={c.categoriaIcone ?? 'repeat-outline'} titulo={c.descricao}
+              detalhe={`${formatarReais(c.valor)}, próxima em ${diaCurto(c.proxima)}, ${c.meioNome}`}
+              direita={<Icone nome="chevron-forward" />} aoTocar={() => router.push({ pathname: '/conta-fixa', params: { id: c.id } })} />
+          ))}
+          <Botao titulo="Adicionar conta fixa" tipo="vazado" aoTocar={() => router.push('/conta-fixa')} />
+        </Cartela>
+        {contas.length === 0 ? <Texto tipo="nota" cor="suave">Aluguel, internet, assinaturas. A sobra do salário já desconta o que ainda vai vencer.</Texto> : null}
       </Secao>
     </Tela>
   );

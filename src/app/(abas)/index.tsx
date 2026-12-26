@@ -12,6 +12,7 @@ import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
+import { ContasAPagar } from '@/ui/ContasAPagar';
 import { AReceber, AvisoDeFinais } from '@/ui/Dono';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
 import { espaco } from '@/ui/tema';
@@ -39,7 +40,8 @@ export default function Resumo() {
 
   // O salário que o banco já mostra tem a pergunta dele logo abaixo.
   const paraConferir = doBanco.novas - aConfirmar.filter((p) => p.noBanco).length;
-  const { regra, periodo, entra, sai, guardado, sobra, noVale, noConvenio, dosOutros, porCategoria, proximos } = resumo;
+  const { regra, periodo, entra, sai, guardado, sobra, aPagar, fixasPorMes, noVale, noConvenio, dosOutros, porCategoria, proximos } = resumo;
+  const comFixas = aPagar.total > 0;
   const emAndamento = pendente && ([pendente.dados.descricao, pendente.dados.valor > 0 ? formatarReais(pendente.dados.valor) : '']
     .filter(Boolean).join(', ') || 'Lido de uma foto');
   const novo = () => { prepararNovo(); router.push('/lancamento'); };
@@ -123,22 +125,25 @@ export default function Resumo() {
           <>
             <View style={{ alignItems: 'center' }}>
               <Dinheiro tipo="destaque" valor={Math.abs(sobra)} cor={sobra < 0 ? 'alerta' : 'tinta'} adjustsFontSizeToFit numberOfLines={1} />
-              <Texto tipo="nota" cor="suave">{sobra < 0 ? 'faltam para cobrir o que já foi lançado' : 'sobram, com o que já foi lançado'}</Texto>
+              <Texto tipo="nota" cor="suave">{sobra < 0 ? (comFixas ? 'faltam, contando as contas fixas' : 'faltam para cobrir o que já foi lançado')
+                : comFixas ? 'sobram depois das contas fixas' : 'sobram, com o que já foi lançado'}</Texto>
             </View>
             <Cartela>
               <Conta rotulo={resumo.temPrevisao ? 'Entra (previsto)' : 'Entra'} valor={entra} />
               <Conta rotulo={partesDeOutros ? 'Sai do seu bolso' : 'Sai em faturas e débito'} valor={sai} />
               {guardado !== 0 ? <Conta rotulo={rotuloDoGuardado(guardado)} valor={Math.abs(guardado)} /> : null}
             </Cartela>
+            <ContasAPagar {...aPagar} />
           </>
         ) : (
           <>
             <View style={{ alignItems: 'center' }}>
-              <Dinheiro tipo="destaque" valor={sai} adjustsFontSizeToFit numberOfLines={1} />
-              <Texto tipo="nota" cor="suave">{partesDeOutros ? 'do seu bolso no mês, em faturas e débito' : 'a pagar no mês, somando faturas e débito'}</Texto>
+              <Dinheiro tipo="destaque" valor={sai + aPagar.total} adjustsFontSizeToFit numberOfLines={1} />
+              <Texto tipo="nota" cor="suave">{`${partesDeOutros ? 'do seu bolso no mês' : 'a pagar no mês'}, ${comFixas ? 'contando as contas fixas' : 'em faturas e débito'}`}</Texto>
               {entra > 0 ? <Texto tipo="nota" cor="suave">{`entram ${formatarReais(entra)}`}</Texto> : null}
               {guardado !== 0 ? <Texto tipo="nota" cor="suave">{`${rotuloDoGuardado(guardado).toLowerCase()}: ${formatarReais(Math.abs(guardado))}`}</Texto> : null}
             </View>
+            <ContasAPagar {...aPagar} />
             <Cartela>
               <Linha icone="calendar-outline" titulo="Quando cai o seu salário?" aoTocar={() => router.push('/entrada')}
                 detalhe="Com o dia e o valor, o Resumo mostra quanto sobra de cada um."
@@ -174,6 +179,7 @@ export default function Resumo() {
           <Cartela>
             {proximos.map((p) => <Conta key={p.mes} rotulo={mesPorExtenso(p.mes)} valor={p.total} />)}
           </Cartela>
+          {fixasPorMes > 0 ? <Texto tipo="nota" cor="suave">{`Sem contar as contas fixas, ${formatarReais(fixasPorMes)} por mês.`}</Texto> : null}
         </Secao>
       ) : null}
 

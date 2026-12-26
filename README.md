@@ -93,6 +93,13 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 - O salário é uma previsão até ser confirmado. A confirmação cria o lançamento, que pode ter outro valor ou data, e substitui a previsão daquele mês.
 - Com mais de uma entrada fixa, a primeira cadastrada define o ciclo.
 
+## Contas fixas
+
+- Aluguel, internet e assinaturas se cadastram uma vez, na Carteira ou em "Repete todo mês" no lançamento. A sobra já desconta o que ainda vai vencer no período.
+- O previsto é o último valor pago. Fora do crédito, a conta pesa no vencimento; no crédito, no vencimento da fatura em que a cobrança cai, sem mudar o total dela.
+- O pagamento que vem do banco com o nome da conta, ou com um nome que ela já teve lá, fica ligado ao mês quando a pessoa o lança. Se o app ainda não sabe como ela aparece no banco, ou se o valor foge do comum, ele pergunta. Acima do triplo, trata como outra compra (`src/dominio/contasFixas.ts`).
+- Uma conta esquecida não vira uma dívida que só cresce: há no máximo um mês atrasado por conta, e depois de dois sem aparecer o app pergunta se ela ainda é paga.
+
 ## Foto da nota
 
 - O texto é lido no próprio aparelho, pelo módulo `modules/leitor-de-nota`. A foto fica só na memória, durante a leitura.

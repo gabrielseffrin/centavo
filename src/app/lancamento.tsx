@@ -1,25 +1,26 @@
 import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { View } from 'react-native';
+import { comoPagamentoDe, contaDoGasto, nomeDaOcorrencia, ocorrenciaDe } from '@/dados/contas';
 import { aceitar, emAberto, type Candidato } from '@/dados/entradas';
 import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
-  ehCartao, ehConvenio, MUDOU_NO_BANCO, type Cartao, type Categoria, type Cobranca, type Convenio, type DadosDoLancamento, type EntradaFixa,
+  ehCartao, ehConta, ehConvenio, MUDOU_NO_BANCO, type Cartao, type Categoria, type Cobranca, type ContaGravada, type Convenio, type DadosDoLancamento, type EntradaFixa,
   type EntradaRecebida, type Lancamento, type Meio, type Pessoa,
 } from '@/dados/repositorio';
-import { parecidos } from '@/dominio/comprasDoBanco';
-import { diaCurto, diaPorExtenso, hoje, type Dia } from '@/dominio/datas';
+import { parecidos, type Lancado } from '@/dominio/comprasDoBanco';
+import { competenciaDoDia, diaCurto, diaNoMes, diaPorExtenso, hoje, type Competencia, type Dia } from '@/dominio/datas';
 import { dividirEmParcelas, formatarReais, MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { diaDoPagamento, mesDoDesconto, somarDias } from '@/dominio/periodo';
 import type { AConferir, Duvida } from '@/nota/preencher';
 import { enviarLeitura } from '@/nota/relatorio';
-import { comprasParaLancar, comoParteDe, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
+import { comoParteDe, compraParaLancar, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Linha, Secao, Tela, Texto } from '@/ui/basico';
-import { Candidatos } from '@/ui/Candidatos';
+import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Candidatos, ContasQuePaga, perguntarSeE } from '@/ui/Candidatos';
 import { EscolhaDeDono } from '@/ui/Dono';
 import { escolherDia } from '@/ui/escolherDia';
 import { espaco } from '@/ui/tema';
@@ -27,21 +28,25 @@ import { espaco } from '@/ui/tema';
 const CAMPOS: Record<keyof AConferir, string> = { valor: 'valor', descricao: 'descrição', meioId: 'pagamento', data: 'data', parcelas: 'parcelas' };
 
 export default function TelaDeLancamento() {
-  /** `foto` muda a cada leitura da câmera: o formulário recomeça do topo, com o que ela deixou no rascunho. */
-  const { id, foto, compra: compraId } = useLocalSearchParams<{ id?: string; foto?: string; compra?: string }>();
+  /**
+   * `foto` muda a cada leitura da câmera: o formulário recomeça do topo, com o que ela deixou no rascunho. Com `conta` e `mes`,
+   * é o pagamento de uma conta fixa.
+   */
+  const { id, foto, compra: compraId, conta: contaId, mes } = useLocalSearchParams<{ id?: string; foto?: string; compra?: string; conta?: string; mes?: Competencia }>();
   const carregado = useConsulta(async (r) => {
-    const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, pessoas, donos, donoGravado] = await Promise.all([
+    const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, pessoas, donos, donoGravado, contas] = await Promise.all([
       r.meios(), r.categorias(), id ? r.lancamento(Number(id)) : null, r.preferencia('ultimo-meio'),
       r.entradasFixas(), r.entradasRecebidas(), id ? r.cobrancaGravada(Number(id)) : null, r.pessoas(), r.donosDosFinais(),
-      id ? r.donoGravado(Number(id)) : null,
+      id ? r.donoGravado(Number(id)) : null, r.contasFixas(),
     ]);
+    const conta = contas.find((c) => c.id === Number(contaId));
     // Uma compra continua podendo ser corrigida depois que o cartão ou o convênio dela saiu da lista.
     const arquivado = existente && !ativos.some((m) => m.id === existente.meioId) ? await r.meio(existente.meioId) : null;
     const meios = arquivado ? [...ativos, arquivado] : ativos;
-    const compra = compraId ? (await comprasParaLancar(r)).find((c) => c.id === Number(compraId)) ?? null : null;
+    const compra = compraId ? await compraParaLancar(r, Number(compraId)) : null;
     const ligada = compra?.lancamentoId ? await r.lancamento(compra.lancamentoId) : null;
-    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado };
-  }, [id, compraId]);
+    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado, contas, aPagar: conta && mes ? { conta, mes } : null };
+  }, [id, compraId, contaId, mes]);
 
   return (
     <>
@@ -52,23 +57,25 @@ export default function TelaDeLancamento() {
   );
 }
 
-/** `compra` veio do banco, e `ligada` é o lançamento que ela já tem. */
-function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado }: {
+/** `compra` veio do banco, e `ligada` é o lançamento que ela já tem. `aPagar` é a conta fixa que a pessoa disse que já pagou. */
+function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado, contas, aPagar }: {
   id: number | null; meios: Meio[]; categorias: Categoria[]; existente: Lancamento | null; ultimoMeio: number | null;
   entradas: EntradaFixa[]; recebidas: EntradaRecebida[]; cobranca: Cobranca | null; compra: CompraParaLancar | null; ligada: Lancamento | null;
   pessoas: Pessoa[]; donos: { meioId: number; final: string; donoId: number | null }[];
   donoGravado: { final: string | null; escolhido: number } | null;
+  contas: ContaGravada[]; aPagar: { conta: ContaGravada; mes: Competencia } | null;
 }) {
   const repo = useRepositorio();
   const navegacao = useNavigation();
-  const avulso = id === null && !compra;
+  const aMao = id === null && !compra;
+  const avulso = aMao && !aPagar;
   const daCompra = compra && { dados: compra.dados, nota: null, conferir: conferirDaCompra(compra), digitado: {} };
   const [emEdicao, setEmEdicao] = useState<RascunhoDeLancamento>(() => (avulso ? rascunho.ler() : daCompra) ?? {
-    dados: existente ?? {
+    dados: existente ?? (aPagar ? pagamentoDe(aPagar) : {
       tipo: 'gasto', descricao: '', valor: 0, data: hoje(),
       meioId: (meios.find((m) => m.id === ultimoMeio) ?? meios[0])?.id ?? 0,
       categoriaId: null, parcelas: 1, ajusteFatura: 0,
-    },
+    }),
     nota: null, conferir: {}, digitado: {},
   });
   const { dados, nota, conferir } = emEdicao;
@@ -85,9 +92,10 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     const { valor, data } = dados;
     if (valor === 0) return null;
     if (semReais) return { valor, data, achados: parecidos({ ...semReais, ...dados, dia: data, motivo: null }, await r.lancamentosLivres(somarDias(data, -3))) };
-    const igual = avulso && dados.tipo === 'gasto' ? await r.gastoIgual(dados, nota?.cnpj ?? null) : null;
-    return { valor, data, achados: igual ? [igual] : [] };
-  }, [semReais, avulso, dados.tipo, dados.valor, dados.data, dados.meioId, dados.parcelas, nota]);
+    const igual = aMao && dados.tipo === 'gasto' ? await r.gastoIgual(dados, nota?.cnpj ?? null) : null;
+    // O que já paga outra conta fixa não é o pagamento desta.
+    return { valor, data, achados: igual && !(aPagar && igual.contaFixaId) ? [igual] : [] };
+  }, [semReais, aMao, aPagar, dados.tipo, dados.valor, dados.data, dados.meioId, dados.parcelas, nota]);
   // Enquanto a consulta não termina, a resposta ainda é do valor anterior.
   const iguais = !ocupado && jaLancados?.valor === dados.valor && jaLancados.data === dados.data ? jaLancados.achados : [];
 
@@ -116,11 +124,18 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   const jaEra = existente?.donoId ? { id: existente.donoId, nome: existente.donoNome! } : compra?.sugerido;
   const podemSer = jaEra && !pessoas.some((p) => p.id === jaEra.id) ? [...pessoas, jaEra] : pessoas;
   const daVez = categorias.filter((c) => c.tipo === dados.tipo);
+  // Quem troca entre gasto e receita pode ter deixado escolhida uma que não é deste tipo.
+  const categoria = daVez.find((c) => c.id === dados.categoriaId);
   const entrada = aoAbrir && emAberto(aoAbrir) ? aoAbrir : null;
   const comoParte = useConsulta(async (r) => (entrada && parteDe ? { pessoaId: parteDe.id, opcoes: await comoParteDe(r, entrada, parteDe.id) } : null), [entrada, parteDe]);
   // Trocar de meio ou de tipo não apaga o número lido ou escolhido: ele só não vale onde não há parcelas.
   const parcelavel = dados.tipo === 'gasto' && (cartao ?? convenio) !== null;
   const parcelas = parcelavel ? dados.parcelas : 1;
+  // Só o que o dono do app paga de uma vez, com o dinheiro dele, se repete como conta fixa.
+  const podeSerConta = dados.tipo === 'gasto' && parcelas === 1 && !donoId && !!meio && (ehCartao(meio) || ehConta(meio));
+  const daConta = dados.contaFixa === undefined ? existente?.contaFixaId ? { contaId: existente.contaFixaId, mes: existente.contaFixaMes! } : null
+    : dados.contaFixa === 'nova' ? null : dados.contaFixa;
+  const nomeDaConta = daConta && contas.find((c) => c.id === daConta.contaId)?.descricao;
   const falta = (Object.keys(CAMPOS) as (keyof AConferir)[])
     .filter((c) => conferir[c] && !conferir[c].lembrete && (c !== 'parcelas' || parcelavel)).map((c) => CAMPOS[c]).join(', ');
 
@@ -129,29 +144,76 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     mudar({ meioId, ajusteFatura: novo?.tipo === meio?.tipo ? dados.ajusteFatura : 0 });
   };
 
-  const salvar = () => sairDepoisDe(async () => {
-    const categoria = daVez.find((c) => c.id === dados.categoriaId);
+  /**
+   * A conta fixa que este gasto parece pagar. Quem liga "Repete todo mês" de novo no mês seguinte criaria a mesma conta duas
+   * vezes. Quem abriu um gasto pronto e não mexeu nisso já respondeu antes.
+   */
+  async function contaParecida(nome: string) {
+    const procura = podeSerConta && (dados.contaFixa === 'nova' || (dados.contaFixa === undefined && (avulso || semReais)));
+    if (!procura) return null;
+    const { descricao, documento } = semReais ?? { descricao: nome, documento: null };
+    return contaDoGasto(repo, { descricao, documento, valor: dados.valor, dia: dados.data, noCredito: cartao !== null }, hoje(), dados.contaFixa === 'nova').catch(() => null);
+  }
+
+  /** O nome e a categoria da conta saem com ela. O que a pessoa mudou, fica. */
+  function naoEhDaConta() {
+    const veio = aoAbrir?.dados;
+    mudar({
+      contaFixa: null,
+      ...(veio && dados.descricao === veio.descricao ? { descricao: aoAbrir.semConta.descricao } : {}),
+      ...(veio && dados.categoriaId === veio.categoriaId ? { categoriaId: aoAbrir.semConta.categoriaId } : {}),
+    });
+  }
+
+  async function salvar() {
+    setOcupado(true);
     const prontos: DadosDoLancamento = {
       ...dados,
       parcelas,
       categoriaId: categoria?.id ?? null,
       descricao: dados.descricao.trim() || categoria?.nome || (dados.tipo === 'gasto' ? 'Gasto' : 'Receita'),
+      contaFixa: podeSerConta || dados.contaFixa === null ? dados.contaFixa : undefined,
     };
+    const parecida = await contaParecida(prontos.descricao);
+    const sim = parecida ? await perguntarSeE(parecida) : false;
+    if (sim === null) return setOcupado(false);
+    if (parecida && sim) {
+      prontos.contaFixa = ocorrenciaDe(parecida);
+      prontos.categoriaId ??= parecida.conta.categoriaId;
+    }
+    await sairDepoisDe(() => gravar(prontos));
+  }
+
+  async function gravar(prontos: DadosDoLancamento) {
     if (aoAbrir) {
       await repo.lancarCompra(aoAbrir, prontos);
     } else if (id === null) {
       await repo.criarLancamento(prontos, nota);
-      rascunho.descartar();
+      if (avulso) rascunho.descartar();
     } else {
       await repo.editarLancamento(id, prontos, mudouOMes);
     }
-  });
+  }
 
-  const ficarComOQueExiste = (existenteId: number) => sairDepoisDe(async () => {
-    if (compra) await repo.ligarCompra(compra.id, existenteId);
-    if (nota) await repo.completarComNota(existenteId, nota);
-    if (avulso) rascunho.descartar();
-  });
+  /** O que a pessoa pediu para a conta fixa vale para o gasto que já existe. */
+  async function ficarComOQueExiste(igual: Lancado | Lancamento) {
+    setOcupado(true);
+    const descricao = dados.descricao.trim() || igual.descricao;
+    const parecida = igual.contaFixaId ? null : await contaParecida(descricao);
+    const sim = parecida ? await perguntarSeE(parecida) : false;
+    if (sim === null) return setOcupado(false);
+    const paga = parecida && sim ? ocorrenciaDe(parecida) : daConta;
+    await sairDepoisDe(async () => {
+      // Primeiro a que pode não servir, para nada ficar pela metade.
+      if (dados.contaFixa === 'nova' && podeSerConta && !paga && !igual.contaFixaId) {
+        await repo.criarContaFixa({ ...dados, descricao, categoriaId: categoria?.id ?? null, dia: Number(dados.data.slice(8)) }, { lancamentoId: igual.id, mes: competenciaDoDia(dados.data) });
+      }
+      if (compra) await repo.ligarCompra(compra.id, igual.id, paga);
+      else if (paga) await repo.pagarConta(igual.id, paga);
+      if (nota) await repo.completarComNota(igual.id, nota);
+      if (avulso) rascunho.descartar();
+    });
+  }
 
   async function sairDepoisDe(tarefa: () => Promise<void>) {
     setOcupado(true);
@@ -267,7 +329,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={dados.valor === 0 || !meio} />}>
+    <Tela rodape={<Botao titulo="Salvar" aoTocar={() => void salvar()} ocupado={ocupado} desativado={dados.valor === 0 || !meio} />}>
       {avulso ? (
         <Stack.Screen options={{
           headerRight: () => (
@@ -302,14 +364,19 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         </Cartela>
       ) : null}
       {deQuem}
+      {aoAbrir && !daConta && podeSerConta && dados.valor > 0 && aoAbrir.contas.length > 0 ? (
+        <Cartela>
+          <ContasQuePaga contas={aoAbrir.contas} ocupado={ocupado} aoPagar={(c) => void sairDepoisDe(() => repo.lancarCompra(aoAbrir, comoPagamentoDe({ ...dados, parcelas, categoriaId: categoria?.id ?? null }, c)))} />
+        </Cartela>
+      ) : null}
 
       {iguais.map((igual) => (
         <Cartela key={igual.id}>
           <Linha icone="copy-outline" titulo={`Já existe um lançamento ${igual.valor === dados.valor ? 'igual' : 'parecido'}`}
             detalhe={`${igual.descricao}, ${formatarReais(igual.valor)} em ${meios.find((m) => m.id === igual.meioId)?.nome ?? 'outro cartão'}, ${
-              igual.data === dados.data ? 'no mesmo dia' : `em ${diaCurto(igual.data)}${avulso ? ', vindo do banco' : ''}`}.`} />
+              igual.data === dados.data ? 'no mesmo dia' : `em ${diaCurto(igual.data)}${aMao ? ', vindo do banco' : ''}`}.`} />
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-            <Botao titulo="É o mesmo, não salvar" tipo="vazado" aoTocar={() => void ficarComOQueExiste(igual.id)} />
+            <Botao titulo="É o mesmo, não salvar" tipo="vazado" aoTocar={() => void ficarComOQueExiste(igual)} />
           </View>
         </Cartela>
       ))}
@@ -345,6 +412,14 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         ) : null}
         {cartao ? linhaDoCartao(cartao) : null}
         {convenio ? linhaDoConvenio(convenio) : null}
+        {!podeSerConta ? null : daConta && nomeDaConta ? (
+          <Linha icone="repeat-outline" titulo={nomeDaOcorrencia(nomeDaConta, daConta.mes)} detalhe="Conta fixa"
+            direita={<Botao titulo="Não é" tipo="vazado" aoTocar={naoEhDaConta} />} />
+        ) : (
+          <Linha icone="repeat-outline" titulo="Repete todo mês"
+            detalhe={dados.contaFixa === 'nova' ? `Conta fixa, todo dia ${Number(dados.data.slice(8))}. Dá para mudar na Carteira` : 'Vira conta fixa: sai da sobra antes de vencer'}
+            direita={<Interruptor rotulo="Repete todo mês" ligado={dados.contaFixa === 'nova'} aoMudar={(sim) => mudar({ contaFixa: sim ? 'nova' : existente?.contaFixaId ? null : undefined })} />} />
+        )}
       </Cartela>
 
       {cartao && podemSer.length > 0 ? (
@@ -370,6 +445,15 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       ) : null}
     </Tela>
   );
+}
+
+/** O dia é o do vencimento, ou o de hoje para quem pagou antes. */
+function pagamentoDe({ conta, mes }: { conta: ContaGravada; mes: Competencia }): DadosDoLancamento {
+  const [vence, agora] = [diaNoMes(mes, conta.dia), hoje()];
+  return {
+    tipo: 'gasto', descricao: conta.descricao, valor: conta.valor, data: vence < agora ? vence : agora, meioId: conta.meioId, categoriaId: conta.categoriaId,
+    parcelas: 1, ajusteFatura: 0, contaFixa: ocorrenciaDe({ conta, mes }),
+  };
 }
 
 /** O que a foto não deixou claro, ao lado do campo, com o que o papel oferece de opção. */
