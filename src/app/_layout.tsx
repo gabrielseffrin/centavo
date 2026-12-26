@@ -13,6 +13,7 @@ import { MODO_DE_TESTE } from '@/seguranca/modoDeTeste';
 import { ProvedorDeSessao, useSessao } from '@/seguranca/Sessao';
 import { Acesso } from '@/ui/Acesso';
 import { Texto } from '@/ui/basico';
+import { LugarDasPerguntas } from '@/ui/LugarDasPerguntas';
 import { fontes, useCores } from '@/ui/tema';
 
 // No Expo Go não há dado real para esconder, e prints ajudam a apontar problemas.
@@ -30,7 +31,7 @@ export default function Raiz() {
       <StatusBar style="auto" />
       {/* No Android, a pilha de telas não tem fundo próprio: sem este, as animações mostram o branco da janela. */}
       <SafeAreaProvider style={{ flex: 1, backgroundColor: fundo }}>
-        <Conteudo fontesProntas={prontas} />
+        <LugarDasPerguntas><Conteudo fontesProntas={prontas} /></LugarDasPerguntas>
       </SafeAreaProvider>
       {MODO_DE_TESTE ? <AvisoDeTeste /> : null}
     </ProvedorDeSessao>

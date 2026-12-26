@@ -4,6 +4,7 @@ import type { Banco } from '@/dados/banco';
 import { Repositorio } from '@/dados/repositorio';
 import { apagarRelatorio } from '@/nota/relatorio';
 import { limparBackupsTemporarios } from './backup';
+import { responderPergunta } from './perguntar';
 import { apagarPlanilhas } from './planilha';
 import { estadoDoCofre, type EstadoDoCofre } from './cofre';
 
@@ -35,6 +36,7 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     clearTimeout(relogio.current);
     const aberto = repoAtual.current;
     if (!aberto) return;
+    responderPergunta(null);
     // As telas somem primeiro; o banco fecha quando a gravação em curso termina.
     repoAtual.current = null;
     setRepo(null);
