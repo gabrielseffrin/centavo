@@ -6,6 +6,7 @@ import { valorPerto, venceEm, type ContaFixa, type Pagamento } from '@/dominio/c
 import { donosDasDevolucoes } from '@/dominio/devolucoes';
 import { dividirEmParcelas, type Centavos } from '@/dominio/dinheiro';
 import { ligarSalarios, type Destino } from '@/dominio/entradas';
+import type { GastoDoMes } from '@/dominio/gastos';
 import { datasDaFatura, faturaDaCompra, type Ciclo } from '@/dominio/fatura';
 import type { DadosDoRegistro, Registro, TipoDeInvestimento } from '@/dominio/investimento';
 import { semAcento } from '@/dominio/nota/palavras';
@@ -36,7 +37,8 @@ export type Desconto = {
   diaFechamento: number | null;
 };
 
-export type Categoria = { id: number; nome: string; icone: string; tipo: TipoDeLancamento };
+/** `limite`: quanto a pessoa quer gastar nela por mês. */
+export type Categoria = { id: number; nome: string; icone: string; tipo: TipoDeLancamento; limite: Centavos | null };
 
 export type DadosDoLancamento = {
   tipo: TipoDeLancamento;
@@ -81,6 +83,7 @@ export type CompraAnterior = Pick<DadosDoLancamento, 'descricao' | 'categoriaId'
 export type Lancamento = DadosDoLancamento & {
   id: number;
   meioNome: string;
+  meioTipo: TipoDeMeio;
   categoriaNome: string | null;
   categoriaIcone: string | null;
   /** Null é o dono do app. */
@@ -88,6 +91,13 @@ export type Lancamento = DadosDoLancamento & {
   donoNome: string | null;
   contaFixaId: number | null;
   contaFixaMes: Competencia | null;
+};
+
+export type LancamentoComNomes = Lancamento & {
+  loja: string | null;
+  noBanco: string | null;
+  /** Não entra em nenhum total: a compra no convênio que é descontado de outra pessoa. */
+  daFolhaDeOutro: 0 | 1;
 };
 
 export type ItemDaFatura = {
@@ -229,7 +239,7 @@ export const cobraDepois = (meio: Meio) => ehCartao(meio) || ehConvenio(meio);
 const SELECT_LANCAMENTO = `
   SELECT l.id, l.tipo, l.descricao, l.valor_centavos AS valor, l.data, l.meio_id AS meioId,
          l.categoria_id AS categoriaId, l.quantidade_parcelas AS parcelas,
-         l.ajuste_fatura AS ajusteFatura, m.nome AS meioNome,
+         l.ajuste_fatura AS ajusteFatura, m.nome AS meioNome, COALESCE(m.modalidade, m.tipo) AS meioTipo,
          c.nome AS categoriaNome, c.icone AS categoriaIcone, l.pessoa_id AS donoId, dono.nome AS donoNome,
          l.conta_fixa_id AS contaFixaId, l.conta_fixa_mes AS contaFixaMes
   FROM lancamentos l
@@ -252,6 +262,20 @@ const DIA_DO_DINHEIRO = `CASE m.tipo WHEN 'credito'
 const PARCELAS_COM_MEIO = `FROM parcelas p
   JOIN lancamentos l ON l.id = p.lancamento_id
   JOIN meios m ON m.id = l.meio_id`;
+const SELECT_PARCELA = `
+  SELECT l.id AS lancamentoId, l.descricao, l.data, ${VALOR_COM_SINAL} AS valor, p.numero, l.quantidade_parcelas AS parcelas,
+         m.nome AS meioNome, c.nome AS categoriaNome, c.icone AS categoriaIcone, l.pessoa_id AS donoId, dono.nome AS donoNome
+  ${PARCELAS_COM_MEIO}
+  LEFT JOIN categorias c ON c.id = l.categoria_id
+  LEFT JOIN pessoas dono ON dono.id = l.pessoa_id`;
+/** Uma parcela por mês, a partir do mês da compra: em qual fatura ela cai é outra conta. */
+const MES_DA_PARCELA = `strftime('%Y-%m', substr(l.data, 1, 7) || '-01', '+' || (p.numero - 1) || ' months')`;
+/**
+ * Receita no cartão e no convênio é estorno e abate. No vale é recarga, e na conta é dinheiro que entrou. O convênio na folha
+ * de outra pessoa não é gasto do dono do app.
+ */
+const E_GASTO = `CASE WHEN m.modalidade IS 'convenio' THEN m.desconto IS 'meu' OR p.descontada_de IS NOT NULL OR p.descontada_em IS NOT NULL
+  ELSE l.tipo = 'gasto' OR m.tipo = 'credito' END`;
 const CATEGORIA_COM_TOTAL = `c.id, COALESCE(c.nome, 'Sem categoria') AS nome,
   COALESCE(c.icone, 'help-outline') AS icone, SUM(${VALOR_COM_SINAL}) AS total`;
 
@@ -607,7 +631,7 @@ export class Repositorio {
 
   categorias(tipo?: TipoDeLancamento): Promise<Categoria[]> {
     return this.banco.getAllAsync<Categoria>(
-      'SELECT id, nome, icone, tipo FROM categorias WHERE ?1 IS NULL OR tipo = ?1 ORDER BY id', [tipo ?? null]);
+      'SELECT id, nome, icone, tipo, limite_centavos AS limite FROM categorias WHERE ?1 IS NULL OR tipo = ?1 ORDER BY id', [tipo ?? null]);
   }
 
   criarCategoria(nome: string, tipo: TipoDeLancamento): Promise<number> {
@@ -615,6 +639,13 @@ export class Repositorio {
       const { lastInsertRowId } = await banco.runAsync(
         `INSERT INTO categorias (nome, icone, tipo) VALUES (?, 'pricetag-outline', ?)`, [nome, tipo]);
       return lastInsertRowId;
+    });
+  }
+
+  /** Null tira o limite. */
+  definirLimite(categoriaId: number, limite: Centavos | null): Promise<void> {
+    return this.escrever(async (banco) => {
+      await banco.runAsync(`UPDATE categorias SET limite_centavos = ? WHERE id = ? AND tipo = 'gasto'`, [limite, categoriaId]);
     });
   }
 
@@ -640,15 +671,41 @@ export class Repositorio {
       `${SELECT_LANCAMENTO} WHERE l.data LIKE ? || '-%' ORDER BY l.data DESC, l.id DESC`, [competencia]);
   }
 
+  /** Todos, do mais novo ao mais antigo, com os nomes que só o banco e a nota usam. */
+  todosOsLancamentos(): Promise<LancamentoComNomes[]> {
+    return this.banco.getAllAsync<LancamentoComNomes>(
+      `${SELECT_LANCAMENTO.replace('SELECT', `SELECT l.loja,
+         m.modalidade IS 'convenio' AND NOT EXISTS (SELECT 1 FROM parcelas p WHERE p.lancamento_id = l.id AND ${E_GASTO}) AS daFolhaDeOutro,
+         (SELECT group_concat(b.descricao, ' ') FROM compras_do_banco b WHERE b.lancamento_id = l.id) AS noBanco,`)}
+       ORDER BY l.data DESC, l.id DESC`, []);
+  }
+
+  /** O que o dono do app gastou, em cada mês da compra e em cada categoria. */
+  gastosPorMes(): Promise<GastoDoMes[]> {
+    return this.banco.getAllAsync<GastoDoMes>(
+      `SELECT ${MES_DA_PARCELA} AS mes, l.categoria_id AS categoriaId, SUM(${VALOR_COM_SINAL}) AS total
+       ${PARCELAS_COM_MEIO} WHERE ${E_MEU} AND ${E_GASTO} GROUP BY 1, 2 ORDER BY 1`, []);
+  }
+
+  /** O mês da primeira compra à vista. Antes dele, só há parcelas de compras antigas. */
+  async primeiroMesDeGasto(): Promise<Competencia | null> {
+    const linha = await this.banco.getFirstAsync<{ mes: Competencia | null }>(
+      `SELECT MIN(substr(l.data, 1, 7)) AS mes ${PARCELAS_COM_MEIO}
+       WHERE l.tipo = 'gasto' AND l.quantidade_parcelas = 1 AND ${E_MEU} AND ${E_GASTO}`, []);
+    return linha?.mes ?? null;
+  }
+
+  /** O que entrou nessa soma. `categoriaId` null é o que está sem categoria. */
+  itensDoGasto(competencia: Competencia, categoriaId: number | null): Promise<ParcelaDoMes[]> {
+    return this.banco.getAllAsync<ParcelaDoMes>(
+      `${SELECT_PARCELA} WHERE ${MES_DA_PARCELA} = ? AND l.categoria_id IS ? AND ${E_MEU} AND ${E_GASTO}
+       ORDER BY l.data DESC, l.id DESC`, [competencia, categoriaId]);
+  }
+
   /** As parcelas que, contando do dia da compra, caem neste mês. A primeira já aparece como a própria compra. */
   parcelasDoMes(competencia: Competencia): Promise<ParcelaDoMes[]> {
     return this.banco.getAllAsync<ParcelaDoMes>(
-      `SELECT l.id AS lancamentoId, l.descricao, l.data, ${VALOR_COM_SINAL} AS valor, p.numero, l.quantidade_parcelas AS parcelas,
-              m.nome AS meioNome, c.nome AS categoriaNome, c.icone AS categoriaIcone, l.pessoa_id AS donoId, dono.nome AS donoNome
-       ${PARCELAS_COM_MEIO}
-       LEFT JOIN categorias c ON c.id = l.categoria_id
-       LEFT JOIN pessoas dono ON dono.id = l.pessoa_id
-       WHERE p.numero > 1 AND strftime('%Y-%m', substr(l.data, 1, 7) || '-01', '+' || (p.numero - 1) || ' months') = ?
+      `${SELECT_PARCELA} WHERE p.numero > 1 AND ${MES_DA_PARCELA} = ?
        ORDER BY l.data DESC, l.id DESC`, [competencia]);
   }
 

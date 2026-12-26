@@ -3,7 +3,7 @@ import {
   aindaPesam, DIAS_ANTES, DIAS_DEPOIS, DIAS_PARA_COBRAR, faturaPrevista, identidade, mesesSemAparecer, reconhecerPagamentos, saiEm, semResposta, venceEm,
   type ContaConhecida, type Identidade, type Pagamento, type Reconhecida, type Vencimento,
 } from '@/dominio/contasFixas';
-import { competenciaDoDia, diasEntre, nomeDoMes, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
+import { competenciaDoDia, diaNoMes, diasEntre, nomeDoMes, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
 import type { Centavos } from '@/dominio/dinheiro';
 import { somarDias, type Periodo } from '@/dominio/periodo';
 import type { CompraDoBanco, ContaGravada, DadosDoLancamento, GastoAvulso, Ocorrencia, PagamentoDeConta, Repositorio } from './repositorio';
@@ -119,6 +119,14 @@ export async function previstoNaFatura(repo: Repositorio, meioId: number, fatura
   const contas = await lerContas(repo);
   return contas.todas.filter((c) => c.meioId === meioId).flatMap((c) => aindaPesam(c, contas.respondida, hoje, fechamento))
     .filter((v) => faturaPrevista(v, hoje) === fatura).reduce((soma, { conta }) => soma + conta.valor, 0);
+}
+
+/** As contas fixas que ainda vencem neste mês, pela categoria. No crédito, vale o dia da cobrança, como nas compras. */
+export async function contasFixasPorVir(repo: Repositorio, hoje: Dia): Promise<{ categoriaId: number | null; valor: Centavos }[]> {
+  const contas = await lerContas(repo);
+  const mes = competenciaDoDia(hoje);
+  return contas.todas.flatMap((c) => aindaPesam(c, contas.respondida, hoje, diaNoMes(mes, 31)))
+    .filter((v) => competenciaDoDia(v.dia) === mes).map(({ conta }) => ({ categoriaId: conta.categoriaId, valor: conta.valor }));
 }
 
 /** Até onde procurar um gasto já lançado que pague a conta. */

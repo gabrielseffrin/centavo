@@ -1,5 +1,8 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
+import { View } from 'react-native';
 import type { TipoDeLancamento } from '@/dados/repositorio';
+import { formatarReais } from '@/dominio/dinheiro';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { confirmar } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Campo, Cartela, Escolha, Linha, Tela } from '@/ui/basico';
@@ -27,11 +30,18 @@ export default function Categorias() {
       <Botao titulo="Adicionar" aoTocar={criar} desativado={nome.trim() === ''} />
       <Cartela>
         {categorias.filter((c) => c.tipo === tipo).map((c) => (
-          <Linha key={c.id} icone={c.icone} titulo={c.nome} direita={
+          // A lixeira fica fora da linha: dentro de uma que se toca, o leitor de tela não a encontraria.
+          <View key={c.id} style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <View style={{ flex: 1 }}>
+              {c.tipo === 'gasto' ? (
+                <Linha icone={c.icone} titulo={c.nome} detalhe={c.limite === null ? 'Sem limite' : `Limite: ${formatarReais(c.limite)}`}
+                  aoTocar={() => router.push({ pathname: '/limite', params: { id: c.id } })} />
+              ) : <Linha icone={c.icone} titulo={c.nome} />}
+            </View>
             <BotaoDeIcone nome="trash-outline" rotulo={`Remover ${c.nome}`} aoTocar={async () => {
               if (await confirmar(`Remover ${c.nome}?`, 'Os lançamentos dela ficam sem categoria.', 'Remover')) await repo.removerCategoria(c.id);
             }} />
-          } />
+          </View>
         ))}
       </Cartela>
     </Tela>

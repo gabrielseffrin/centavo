@@ -351,6 +351,10 @@ const MIGRACOES = [
     PRIMARY KEY (conta_id, mes)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  -- Quanto a pessoa quer gastar por mês. É o mesmo todo mês, e só nas categorias de gasto.
+  ALTER TABLE categorias ADD COLUMN limite_centavos INTEGER CHECK (limite_centavos > 0);
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

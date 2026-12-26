@@ -85,7 +85,7 @@ export default function Ajustes() {
         <Cartela>
           <Linha icone="archive-outline" titulo="Fazer backup" aoTocar={() => router.push('/backup')} direita={<Icone nome="chevron-forward" />}
             detalhe={ultimoBackup?.dia ? `Último em ${diaCurto(ultimoBackup.dia)}` : 'Nenhum feito ainda'} />
-          <Linha icone="pricetags-outline" titulo="Categorias" aoTocar={() => router.push('/categorias')} direita={<Icone nome="chevron-forward" />} />
+          <Linha icone="pricetags-outline" titulo="Categorias e limites" aoTocar={() => router.push('/categorias')} direita={<Icone nome="chevron-forward" />} />
           <Linha icone="trash-outline" titulo="Apagar tudo deste aparelho" aoTocar={() => setPedido('apagar')}
             detalhe="Também é o caminho para restaurar um backup por cima." />
         </Cartela>

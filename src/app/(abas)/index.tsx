@@ -2,10 +2,12 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { previstasParaConfirmar, type Prevista } from '@/dados/entradas';
+import { lerGastos, verMes } from '@/dados/gastos';
 import { faturasDeAgora, finaisSemDono, partes, regraDoCiclo, resumo as carregarResumo } from '@/dados/panorama';
 import { paraRetomar, prepararNovo, rascunho } from '@/dados/rascunho';
-import { diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
+import { competenciaDoDia, diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
+import { comoFoiOAnterior } from '@/dominio/gastos';
 import { acompanhar, descreverVencimento, pedeAtencao } from '@/dominio/investimento';
 import { somarDias } from '@/dominio/periodo';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
@@ -14,6 +16,7 @@ import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
 import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, Secao, SeletorDeMes, Tela, Texto } from '@/ui/basico';
 import { ContasAPagar } from '@/ui/ContasAPagar';
 import { AReceber, AvisoDeFinais } from '@/ui/Dono';
+import { LinhaDeGasto } from '@/ui/LinhaDeGasto';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
 import { espaco } from '@/ui/tema';
 
@@ -32,11 +35,17 @@ export default function Resumo() {
   const investimentos = useConsulta((r) => r.investimentos());
   const doBanco = useConsulta(async (r) => ({ novas: await r.quantasParaConferir(), problema: (await ultimaBusca(r)).problemas[0] }));
   const divisao = useConsulta(async (r) => ({ semDono: await finaisSemDono(r), partes: await partes(r, agora) }), [agora]);
+  const gastos = useConsulta(async (r) => {
+    const [lidos, deHoje] = [await lerGastos(r), competenciaDoDia(agora)];
+    const mes = verMes(lidos, deHoje, deHoje);
+    // Sem gasto agora, ainda é daqui que se chega aos outros meses.
+    return { ...mes, temAlgum: lidos.gastos.length > 0 || mes.categorias.length > 0 };
+  }, [agora]);
   const repo = useRepositorio();
   // Sem internet, ou se o app trancar no meio, a próxima abertura busca.
   useEffect(() => { buscarCompras(repo).catch(() => {}); }, [repo]);
 
-  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup || !doBanco || !divisao) return null;
+  if (!faturas || !resumo || !aConfirmar || !investimentos || !ultimoBackup || !doBanco || !divisao || !gastos) return null;
 
   // O salário que o banco já mostra tem a pergunta dele logo abaixo.
   const paraConferir = doBanco.novas - aConfirmar.filter((p) => p.noBanco).length;
@@ -154,8 +163,20 @@ export default function Resumo() {
         {partesDeOutros ? <Texto tipo="nota" cor="suave">{`Não inclui ${partesDeOutros}, que também estão nas faturas.`}</Texto> : null}
       </View>
 
+      {gastos.temAlgum ? (
+        <Secao titulo={`Gastos de ${nomeDoMes(gastos.mes)}`}>
+          <Cartela>
+            <LinhaDeGasto seta gasto={{ nome: 'Até agora', icone: 'bar-chart-outline', total: gastos.total, limite: null, porVir: 0 }}
+              detalhe={comoFoiOAnterior(gastos.total, gastos.anterior, gastos.mes, gastos.mes)} aoTocar={() => router.push('/gastos')} />
+            {gastos.categorias.filter((c) => c.limite !== null).map((c) => (
+              <LinhaDeGasto key={c.id} gasto={c} detalhe={null} aoTocar={() => router.push({ pathname: '/categoria', params: { id: c.id! } })} />
+            ))}
+          </Cartela>
+        </Secao>
+      ) : null}
+
       {porCategoria.length > 0 ? (
-        <Secao titulo="Por categoria">
+        <Secao titulo={`Por categoria, ${regra ? `no salário de ${nomeDoMes(periodo.mes)}` : 'pelo vencimento'}`}>
           <Cartela>
             {porCategoria.map((c) => (
               <View key={c.id ?? 'sem'} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
@@ -170,6 +191,7 @@ export default function Resumo() {
               </View>
             ))}
           </Cartela>
+          {gastos.temAlgum ? <Texto tipo="nota" cor="suave">Aqui conta quando o dinheiro sai. Acima, o dia da compra.</Texto> : null}
           {foraDaConta ? <Texto tipo="nota" cor="suave">{`Desse total, ${foraDaConta} não saem da conta.`}</Texto> : null}
         </Secao>
       ) : null}
