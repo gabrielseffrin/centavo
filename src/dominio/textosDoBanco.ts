@@ -129,3 +129,36 @@ export function veioDe(pessoa: string, texto: string): boolean {
   // O banco corta o fim: "SOUZ" serve para SOUZA, e "S" também.
   return quero.slice(1).every((p) => tem.slice(1).some((q, i, todas) => q === p || (i === todas.length - 1 && p.startsWith(q))));
 }
+
+const COBRANCA = /^(?:(?:COMPRA|PAGAMENTO)(?: NO| COM| DE)? (?:DEBITO|CREDITO)|DEBITO VISA ELECTRON(?: BRASIL)?|DEB(?:ITO)?\.? AUT(?:OM(?:ATICO)?|OMAT)?\.?(?: DE)?|DA(?= )|(?:PAGAMENTO|PAGTO|PGTO|PAG)(?: EFETUADO)?(?: DE| DO)? (?:BOLETO|TITULO|TIT|CONVENIO|CONTAS?|CONTA DE CONSUMO|QR PIX|PIX(?: QR CODE)?)(?: OUTROS BANCOS| BANCO)?|PAGTO ELETRON(?:ICO)?(?: COBRANCA)?|PIX(?: QRS| QR CODE| ENVIADO| TRANSF| ENV)?|TRANSF(?:ERENCIA)?(?: PIX)?(?: ENVIADA)?(?: PELO PIX| PIX)?|(?:TED|DOC)(?: ENVIADA)?|SAIDA|BOLETO)(?=$|[\s|:.-])/;
+const ANTES_DO_NOME = /^(?:[\s|:.,*-]+|(?:DES|FAV|DE|PARA|P)(?=[\s:])|\d{3}\.\d{4}(?=\.|\s)|\d{2}\/\d{2}(?=\s)|\d{2}:\d{2}(?=\s))/;
+const INTERMEDIARIO = /^(?:PAG|PG|MP|MERCADOPAGO|IFD|EC|DL|STN|ZP|HTM|EBN|PIC|SUMUP|PAYPAL|PP|ASA|ASAAS|IUGU|PAGSEGURO|CIELO|GETNET)\s?\*\s?(?=\S{3})/;
+/** O que muda de uma cobrança para a outra. Quando duas servem no mesmo lugar, vale a primeira. */
+const MUDA_TODO_MES = new RegExp([
+  /\bDOCTO\.?:?\s*\d+/,
+  /(?<!\d)\d{2}[.-]\d{2}[.-]\d{2,4}(?!\d)/,
+  // Só depois destas palavras o mês por extenso é data: MARCO também é nome de gente.
+  /(?<=\b(?:MENSALIDADE|MENS|REF|REFERENTE(?: A)?|MES|COMPETENCIA)(?: DE)? )(?:JANEIRO|FEVEREIRO|MARCO|ABRIL|MAIO|JUNHO|JULHO|AGOSTO|SETEMBRO|OUTUBRO|NOVEMBRO|DEZEMBRO)\b(?:(?: ?\/ ?| DE | )(?:20)?\d{2}\b(?![/.:-]\d))?/,
+  /(?<!\d)\d{2}\/\d{4}(?!\d)/,
+  /\d{2}\/\d{2}(?:\/\d{2,4})?(?!\d)/,
+  // Só o mês, inteiro ou com três letras: em "MARIA 05/12" e "MARCO 05/12", o número é o dia.
+  /\b(?:JAN(?:EIRO)?|FEV(?:EREIRO)?|MAR(?:CO)?|ABR(?:IL)?|MAIO?|JUN(?:HO)?|JUL(?:HO)?|AGO(?:STO)?|SET(?:EMBRO)?|OUT(?:UBRO)?|NOV(?:EMBRO)?|DEZ(?:EMBRO)?)\s?[/ ]\s?(?:20)?\d{2}\b(?![/.:-]\d)/,
+  /\b\d{2}:\d{2}\b/,
+  /\b\d{5,}\b/,
+].map((parte) => parte.source).join('|'), 'g');
+/** Quem emite ou processa, e não quem cobra. */
+const SO_PROCESSA = /^(?:(?:APPLE(?: COM)?(?: BILL)?|ITUNES|GOOGLE(?: PLAY)?|TRIBUTOS?|IMPOSTOS?|COBRANCA|CHAVE|CONVENIO|(?:BANCO )?(?:ITAU(?: UNIBANCO)?|BRADESCO|SANTANDER(?: BRASIL)?|DO BRASIL|INTER|C6|BTG PACTUAL|COOPERATIVO|SICREDI|SICOOB|SAFRA|VOTORANTIM|BV)|CAIXA(?: ECONOMICA FEDERAL)?|NU PAGAMENTOS|NUBANK|MERCADO ?PAGO|PAG ?SEGURO|PAGBANK|PICPAY|PAYPAL|ASAAS(?: GESTAO FINANCEIRA)?|IUGU|PAGAR ?ME|EFI|GERENCIANET|CORA|STONE|CIELO|DLOCAL|EBANX|ADYEN)(?: (?:S A|SA|IP|INSTITUICAO DE PAGAMENTO.*))?)?$/;
+
+/** Só o jeito de pagar, sem dizer a quem. */
+const SO_O_JEITO = /^(?:(?:INT|MOB|MOBILE|PAG|PG|PAGO|PAGTO|PGTO|PAGAMENTO|TIT|TITULO|BANCO|ENVIO|ENVIAD[OA]|PIX|TED|DOC|TEV|DEB|DEBITO|CHAVE|QR|COD|CODE|QRCODE|EST|ESTATICO|DIN|DINAMICO|EFETUAD[OA]|EM|COM|CONTAS?|BOLETO|COBRANCA|SISPAG|AUTOR|\d+)(?: |$))+$/;
+
+/** A mesma cobrança dá a mesma chave todo mês. Null quando o texto não diz quem cobra, como "PAG BOLETO". */
+export function chaveDeQuemCobra(texto: string): string | null {
+  const inteiro = semAcento(texto).replace(/\s+/g, ' ').trim();
+  const cru = (inteiro.slice(inteiro.indexOf('|') + 1).trim() || inteiro).replace(DO_DOCUMENTO_EM_DIANTE, '').replace(MUDA_TODO_MES, ' ').replace(/\s+/g, ' ').trim();
+  const nome = tirar(tirar(cru, ANTES_DO_NOME).replace(COBRANCA, ''), ANTES_DO_NOME).replace(INTERMEDIARIO, '');
+  const chave = plano(nome).replace(/( (?:LTDA|EIRELI|EPP|ME|MEI|SA|S A|BR|BRA|COM|COM BR))+$/, '').trim();
+  // Só com números ainda pode ser uma loja, a não ser que o banco diga antes que é um Pix ou um boleto.
+  const soOJeito = SO_O_JEITO.test(chave) && !(nome === cru && /^[\d ]+$/.test(chave));
+  return chave.replace(/ /g, '').length < 3 || SO_PROCESSA.test(chave) || soOJeito ? null : chave;
+}
