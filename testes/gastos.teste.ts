@@ -5,7 +5,7 @@ import { lerGastos, verGrafico, verMes } from '@/dados/gastos';
 import { resumo } from '@/dados/panorama';
 import { Repositorio, type DadosDoLancamento } from '@/dados/repositorio';
 import { valorCurto } from '@/dominio/dinheiro';
-import { comoEstaOLimite, comoFoiOAnterior, fixasPorVir, oQueEOTotal } from '@/dominio/gastos';
+import { anteriorInteiro, comoEstaOLimite, comoFoiOAnterior, fixasPorVir, limitesDoResumo, oQueEOTotal, quantoResta, type GastoDaCategoria } from '@/dominio/gastos';
 import { bancoEmMemoria } from './falsos/bancoEmMemoria';
 
 // Tudo inventado: nenhum nome ou valor aqui veio de uma conta real.
@@ -148,9 +148,25 @@ describe('limite', () => {
     expect(plano(comoEstaOLimite(65000, 60000))).toBe('Passou R$ 50,00 do limite de R$ 600,00');
     expect(plano(comoEstaOLimite(-1000, 60000))).toBe('Restam R$ 600,00 do limite de R$ 600,00');
   });
+
+  it('no Resumo, diz primeiro quanto resta', () => {
+    expect([40000, 60000, 65000, -1000].map((total) => plano(quantoResta(total, 60000)))).toEqual(['restam R$ 200,00', 'no limite', 'passou R$ 50,00', 'restam R$ 600,00']);
+  });
+
+  it('no Resumo, quem passou aparece sempre e vem primeiro', () => {
+    const c = (id: number, total: number, limite: number | null) => ({ id, nome: String(id), icone: '', total, limite, anterior: null, porVir: 0 }) as GastoDaCategoria;
+    const ver = (...lista: GastoDaCategoria[]) => { const { aVista, outros } = limitesDoResumo(lista); return [aVista.map((x) => x.id), outros]; };
+    expect(ver(c(1, 900, null), c(2, 10, 100), c(3, 150, 100), c(4, 90, 100))).toEqual([[3, 4, 2], 0]);
+    expect(ver(c(1, 10, 100), c(2, 20, 100), c(3, 30, 100), c(4, 40, 100))).toEqual([[4, 3, 2], 1]);
+    expect(ver(c(1, 101, 100), c(2, 200, 100), c(3, 300, 100), c(4, 400, 100), c(5, 100, 100))).toEqual([[4, 3, 2, 1], 1]);
+  });
 });
 
 describe('comparação com o mês anterior', () => {
+  it('no Resumo, mostra o mês anterior inteiro sem dizer se é muito', () => {
+    expect([null, 0, -500, 10000].map((anterior) => plano(anteriorInteiro(anterior, '2026-12')))).toEqual([null, 'Nada em novembro', 'Em novembro voltou mais do que saiu', 'Novembro inteiro: R$ 100,00']);
+  });
+
   const dizer = (total: number, anterior: number | null, mes = '2026-11') => plano(comoFoiOAnterior(total, anterior, mes, '2026-12'));
 
   it('mês encerrado diz a diferença', () => {

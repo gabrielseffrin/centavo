@@ -3,11 +3,10 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import type { FinaisSemDono, Parte } from '@/dados/panorama';
 import type { Pessoa } from '@/dados/repositorio';
-import { mesPorExtenso } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { useRepositorio } from '@/seguranca/Sessao';
 import { avisar, mensagemDe } from './avisos';
-import { Botao, Cartela, Dinheiro, Escolha, Linha } from './basico';
+import { Botao, Cartela, Dinheiro, Escolha, Icone, Linha } from './basico';
 
 /** Depois de uma resposta a lista sobe, e o segundo toque de um toque duplo responderia pela pergunta seguinte. */
 export const PAUSA_MS = 500;
@@ -49,10 +48,10 @@ function situacaoDaParte({ falta, recebido, fechada }: Parte): string {
   if (falta < 0) return `Falta devolver ${formatarReais(-falta)}`;
   if (falta === 0) return recebido === 0 ? 'Nada a receber' : recebido < 0 ? 'Devolvido' : 'Recebido';
   if (recebido !== 0) return `Falta receber ${formatarReais(falta)}`;
-  return fechada ? 'Falta receber' : 'Até agora. Toque quando receber';
+  return fechada ? 'Falta receber' : '';
 }
 
-const abrirAcerto = ({ pessoaId, cartao, competencia }: Parte) =>
+export const abrirAcerto = ({ pessoaId, cartao, competencia }: Parte) =>
   router.navigate({ pathname: '/acerto', params: { pessoa: pessoaId, meio: cartao.id, fatura: competencia } });
 
 /** Como o total da fatura se divide. */
@@ -63,23 +62,8 @@ export function PartesDaFatura({ meu, partes }: { meu: number; partes: Parte[] }
       <Linha icone="person-outline" titulo="Sua parte" direita={<Dinheiro tipo="forte" valor={meu} />} />
       {partes.map((parte) => (
         <Linha key={parte.pessoaId} icone="people-outline" titulo={parte.nome} detalhe={situacaoDaParte(parte)}
-          aoTocar={parte.falta === null ? undefined : () => abrirAcerto(parte)} direita={<Dinheiro tipo="forte" valor={parte.valor} />} />
-      ))}
-    </Cartela>
-  );
-}
-
-/** O que falta acertar das faturas que já fecharam. */
-export function AReceber({ partes }: { partes: Parte[] }) {
-  const pendentes = partes.filter((p) => p.fechada && p.falta);
-  if (pendentes.length === 0) return null;
-  return (
-    <Cartela>
-      {pendentes.map((parte) => (
-        <Linha key={`${parte.pessoaId}/${parte.cartao.id}/${parte.competencia}`} icone="people-outline"
-          titulo={parte.nome}
-          detalhe={`Falta ${parte.falta! > 0 ? 'receber' : 'devolver'}. ${mesPorExtenso(parte.competencia)}, ${parte.cartao.nome}`}
-          aoTocar={() => abrirAcerto(parte)} direita={<Dinheiro tipo="forte" valor={Math.abs(parte.falta!)} />} />
+          aoTocar={parte.falta === null ? undefined : () => abrirAcerto(parte)}
+          direita={<><Dinheiro tipo="forte" valor={parte.valor} />{parte.falta === null ? null : <Icone nome="chevron-forward" />}</>} />
       ))}
     </Cartela>
   );

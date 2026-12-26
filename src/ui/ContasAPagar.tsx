@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { jaLancadosQuePagam, nomeDaOcorrencia, ocorrenciaDe, precisaDeResposta, type ContaDoMes, type ContasAPagar as Lista } from '@/dados/contas';
+import { View } from 'react-native';
+import { jaLancadosQuePagam, nomeDaOcorrencia, ocorrenciaDe, precisaDeResposta, proximoVencimento, type ContaDoMes, type ContasAPagar as Lista } from '@/dados/contas';
 import { saiEm } from '@/dominio/contasFixas';
 import { diaCurto, hoje, nomeDoMes } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { useRepositorio } from '@/seguranca/Sessao';
 import { avisar, escolherEntre, mensagemDe } from './avisos';
-import { Cartela, Dinheiro, Icone, Linha } from './basico';
+import { Dinheiro, Linha, LinhaQueAbre } from './basico';
 
 function comoEsta(item: ContaDoMes): string {
   const { situacao, mes, dia, conta, semAparecer, soma } = item;
@@ -21,8 +22,15 @@ function comoEsta(item: ContaDoMes): string {
   }
 }
 
-/** O que falta pagar das contas fixas. Fica recolhido: na maior parte do mês, basta o total. */
-export function ContasAPagar({ itens, total }: Lista) {
+function proxima(itens: ContaDoMes[]): string | null {
+  const item = proximoVencimento(itens, hoje());
+  if (!item) return null;
+  const quando = item.dia === hoje() ? 'hoje' : diaCurto(item.dia);
+  return item.conta.ciclo ? `${item.conta.descricao}, cobrança ${item.dia === hoje() ? '' : 'em '}${quando}` : `${item.conta.descricao} vence ${quando}`;
+}
+
+/** O que falta pagar das contas fixas. Fica recolhido: na maior parte do mês, basta o total. `naSobra`: há uma sobra na tela, e elas já saíram dela. */
+export function ContasAPagar({ itens, total, naSobra }: Lista & { naSobra: boolean }) {
   const repo = useRepositorio();
   const [aberta, setAberta] = useState(false);
   const [ocupado, setOcupado] = useState(false);
@@ -39,7 +47,7 @@ export function ContasAPagar({ itens, total }: Lista) {
 
   async function responder(item: ContaDoMes) {
     const { conta, mes, dia, situacao, semAparecer } = item;
-    if (situacao === 'chegou') return router.push('/banco');
+    if (situacao === 'chegou') return router.navigate('/banco');
     if (situacao === 'dispensada') return repo.voltarAContar(ocorrenciaDe(item));
     if (situacao === 'esquecida') {
       const resposta = await escolherEntre(`Ainda paga ${conta.descricao}?`, `Não aparece um pagamento há ${semAparecer.length} meses.`, ['Não pago mais', 'Ainda pago']);
@@ -61,14 +69,14 @@ export function ContasAPagar({ itens, total }: Lista) {
   }
 
   return (
-    <Cartela>
-      <Linha titulo="Contas fixas a pagar" linhasDoTitulo={2} detalhe={semResposta > 0 ? `${semResposta} para responder` : undefined} alerta={semResposta > 0} aoTocar={() => setAberta(!aberta)}
-        direita={<><Dinheiro valor={total} /><Icone nome={aberta ? 'chevron-up' : 'chevron-down'} /></>} />
+    <View>
+      <LinhaQueAbre titulo="Contas fixas" valor={total} aberta={aberta} aoTocar={() => setAberta(!aberta)} alerta={semResposta > 0}
+        detalhe={semResposta > 0 ? `${semResposta} para responder` : [proxima(itens), naSobra && total > 0 ? 'Já descontadas da sobra' : null].filter(Boolean).join('\n') || undefined} />
       {aberta ? itens.map((item) => (
         <Linha key={`${item.conta.id}/${item.mes}`} icone={item.conta.categoriaIcone ?? 'repeat-outline'} titulo={item.conta.descricao} detalhe={comoEsta(item)}
           alerta={precisaDeResposta(item.situacao)} aoTocar={() => void tocar(item)}
           direita={<Dinheiro valor={item.conta.valor} cor={item.soma ? 'tinta' : 'suave'} />} />
       )) : null}
-    </Cartela>
+    </View>
   );
 }

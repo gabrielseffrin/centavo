@@ -149,9 +149,11 @@ export function Cartela({ children, style }: { children: ReactNode; style?: Styl
 type PropsDeBotao = {
   titulo: string; aoTocar: () => void; tipo?: 'cheio' | 'vazado' | 'perigo';
   ocupado?: boolean; desativado?: boolean;
+  /** Ao lado de uma linha, sem deixá-la mais alta. */
+  justo?: boolean;
 };
 
-export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false }: PropsDeBotao) {
+export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false, justo = false }: PropsDeBotao) {
   const cores = useCores();
   const cor = tipo === 'cheio' ? cores.sobreAcento : tipo === 'perigo' ? cores.alerta : cores.acento;
   return (
@@ -161,7 +163,7 @@ export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desati
       disabled={desativado || ocupado}
       onPress={aoTocar}
       style={({ pressed }) => [
-        estilos.botao,
+        estilos.botao, justo && estilos.botaoJusto,
         tipo === 'cheio' && { backgroundColor: cores.acento },
         { opacity: desativado ? 0.45 : pressed ? 0.75 : 1 },
       ]}>
@@ -297,6 +299,29 @@ export function Linha({ icone, titulo, linhasDoTitulo = 1, detalhe, alerta = fal
   );
 }
 
+/** Um total que se abre ali mesmo. Com letra grande, o valor desce em vez de partir o título no meio da palavra. */
+export function LinhaQueAbre({ titulo, valor, detalhe, alerta = false, aberta, aoTocar }: {
+  titulo: string; valor: Centavos; detalhe?: string; alerta?: boolean; aberta: boolean; aoTocar?: () => void;
+}) {
+  const conteudo = (
+    <View style={{ flex: 1 }}>
+      <View style={estilos.tituloEValor}>
+        <Texto tipo="forte">{titulo}</Texto>
+        <Dinheiro tipo="forte" valor={valor} />
+      </View>
+      {detalhe ? <Texto tipo="nota" cor={alerta ? 'alerta' : 'suave'}>{detalhe}</Texto> : null}
+    </View>
+  );
+  if (!aoTocar) return <View style={estilos.linha}>{conteudo}</View>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: aberta }} onPress={aoTocar}
+      style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      {conteudo}
+      <Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />
+    </Pressable>
+  );
+}
+
 export function Interruptor({ rotulo, ligado, aoMudar }: { rotulo: string; ligado: boolean; aoMudar: (ligado: boolean) => void }) {
   const cores = useCores();
   return (
@@ -321,16 +346,18 @@ export function SeletorDeMes({ titulo, detalhe, aoVoltar, aoAvancar }: {
   return (
     <View style={estilos.linhaEntre}>
       <BotaoDeIcone nome="chevron-back" rotulo="Mês anterior" aoTocar={aoVoltar} />
-      <View accessibilityLiveRegion="polite" style={{ alignItems: 'center' }}>
-        <Texto tipo="titulo">{titulo}</Texto>
-        {detalhe ? <Texto tipo="nota" cor="suave">{detalhe}</Texto> : null}
+      {/* Encolhe: com a letra no máximo, o título empurraria a seta para fora da tela. */}
+      <View accessibilityLiveRegion="polite" style={{ flex: 1, alignItems: 'center' }}>
+        <Texto tipo="titulo" style={{ textAlign: 'center' }}>{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>{detalhe}</Texto> : null}
       </View>
       <BotaoDeIcone nome="chevron-forward" rotulo="Próximo mês" aoTocar={aoAvancar} />
     </View>
   );
 }
 
-export function Barra({ fracao, cor = 'acento' }: { fracao: number; cor?: keyof Cores }) {
+/** A cor de destaque é a do que se toca: a barra só mostra, e fica neutra. */
+export function Barra({ fracao, cor = 'suave' }: { fracao: number; cor?: keyof Cores }) {
   const cores = useCores();
   return (
     <View style={{ height: 6, borderRadius: 3, backgroundColor: cores.linha, overflow: 'hidden' }}>
@@ -343,6 +370,7 @@ const estilos = StyleSheet.create({
   linhaEntre: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cartela: { borderRadius: raio, paddingHorizontal: espaco.m, paddingVertical: espaco.p },
   botao: { minHeight: 52, borderRadius: raio, alignItems: 'center', justifyContent: 'center', paddingHorizontal: espaco.m },
+  botaoJusto: { minHeight: 48, paddingHorizontal: espaco.p, marginRight: -espaco.p },
   botaoDeIcone: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   iconeCheio: { width: 60, height: 52, borderRadius: raio },
   campo: { minHeight: 50, borderRadius: raio, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },
@@ -350,5 +378,6 @@ const estilos = StyleSheet.create({
   campoDeValor: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   valorGrande: { flexShrink: 1, fontSize: 44, lineHeight: 52, letterSpacing: -1, fontFamily: fontes.forte, fontVariant: ['tabular-nums'] },
   pilula: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1 },
-  linha: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: espaco.p },
+  tituloEValor: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 12 },
+  linha: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: espaco.p },
 });

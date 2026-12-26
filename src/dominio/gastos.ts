@@ -73,13 +73,38 @@ export function comoEstaOLimite(total: Centavos, limite: Centavos): string {
     : `Passou ${formatarReais(total - limite)} do limite de ${formatarReais(limite)}`;
 }
 
+/** A mesma conta em duas palavras, para quem está com a mão no carrinho. */
+export function quantoResta(total: Centavos, limite: Centavos): string {
+  if (total === limite) return 'no limite';
+  return total < limite ? `restam ${formatarReais(limite - Math.max(0, total))}` : `passou ${formatarReais(total - limite)}`;
+}
+
+const LIMITES_NO_RESUMO = 3;
+
+/** Primeiro quem passou, depois quem está mais perto. Quem passou aparece sempre. */
+export function limitesDoResumo(categorias: GastoDaCategoria[]): { aVista: GastoDaCategoria[]; outros: number } {
+  const comLimite = categorias.flatMap((c) => (c.limite === null ? [] : [{ c, usado: c.total / c.limite }])).sort((a, b) => b.usado - a.usado);
+  const aVista = comLimite.filter(({ usado }, i) => i < LIMITES_NO_RESUMO || usado > 1).map(({ c }) => c);
+  return { aVista, outros: comLimite.length - aVista.length };
+}
+
+const comMaiuscula = (texto: string) => `${texto[0]!.toUpperCase()}${texto.slice(1)}`;
+
+/** O mês anterior inteiro ao lado do que já foi gasto neste, sem dizer se é muito ou pouco. */
+export function anteriorInteiro(anterior: Centavos | null, mes: Competencia): string | null {
+  if (anterior === null) return null;
+  const nome = nomeDoMes(somarMeses(mes, -1));
+  if (anterior < 0) return `Em ${nome} voltou mais do que saiu`;
+  return anterior === 0 ? `Nada em ${nome}` : `${comMaiuscula(nome)} inteiro: ${formatarReais(anterior)}`;
+}
+
 /** Com o mês pela metade, gastar menos que no anterior ainda não quer dizer nada. */
 export function comoFoiOAnterior(total: Centavos, anterior: Centavos | null, mes: Competencia, agora: Competencia): string | null {
   if (anterior === null) return null;
   const nome = nomeDoMes(somarMeses(mes, -1));
   if (anterior < 0) return `Em ${nome} voltou mais do que saiu`;
   if (anterior === 0) return total > 0 ? `Nada em ${nome}` : null;
-  if (mes === agora) return total > anterior ? `Já passou os ${formatarReais(anterior)} de ${nome}` : `${nome[0]!.toUpperCase()}${nome.slice(1)}: ${formatarReais(anterior)}`;
+  if (mes === agora) return total > anterior ? `Já passou os ${formatarReais(anterior)} de ${nome}` : `${comMaiuscula(nome)}: ${formatarReais(anterior)}`;
   if (total === anterior) return `Igual a ${nome}`;
   return `${formatarReais(Math.abs(total - anterior))} a ${total > anterior ? 'mais' : 'menos'} que em ${nome}`;
 }

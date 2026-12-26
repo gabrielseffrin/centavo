@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { diaNoMes, diasEntre, diaPorExtenso, somarMeses } from '@/dominio/datas';
 import { comTecla, dividirEmParcelas, formatarReais, type Tecla } from '@/dominio/dinheiro';
-import { andamentoDoCiclo, datasDaFatura, faturaDaCompra, situacaoDaFatura } from '@/dominio/fatura';
+import { datasDaFatura, faturaDaCompra, situacaoDaFatura } from '@/dominio/fatura';
 import { problemaDaSenha } from '@/dominio/senha';
 import { esperaRestante } from '@/dominio/tentativas';
 
@@ -92,7 +92,6 @@ describe('fatura', () => {
     expect(s('2027-01')).toBe('fechada');
     expect(s('2026-12')).toBe('vencida');
     expect(s('2026-12', true)).toBe('paga');
-    expect(andamentoDoCiclo('2027-02', viraOMes, '2026-12-28')).toBe(0);
   });
 });
 

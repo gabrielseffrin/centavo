@@ -112,6 +112,10 @@ export async function contasAPagar(repo: Repositorio, { inicio, fim }: Pick<Peri
   return { itens, total: itens.reduce((total, { conta, soma }) => total + (soma ? conta.valor : 0), 0) };
 }
 
+/** O que não pode passar batido. A cobrança no cartão continua por vir uns dias depois da data, mas já não é a próxima. */
+export const proximoVencimento = (itens: ContaDoMes[], hoje: Dia): ContaDoMes | undefined =>
+  itens.find((i) => i.situacao === 'a-vencer' && i.soma && i.dia >= hoje);
+
 export const precisaDeResposta = (situacao: ContaDoMes['situacao']) => situacao === 'vencida' || situacao === 'esquecida';
 
 /** Quanto ainda deve entrar nesta fatura até ela fechar. */

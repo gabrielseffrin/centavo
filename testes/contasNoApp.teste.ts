@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { comoPagamentoDe, contaDoGasto, contasAPagar, jaLancadosQuePagam, lerContas, ocorrenciaDe } from '@/dados/contas';
+import { comoPagamentoDe, contaDoGasto, contasAPagar, proximoVencimento, jaLancadosQuePagam, lerContas, ocorrenciaDe } from '@/dados/contas';
 import { migrar } from '@/dados/esquema';
 import { faturasDeAgora, resumo } from '@/dados/panorama';
 import { Repositorio, type DadosDaContaFixa, type DadosDoLancamento } from '@/dados/repositorio';
@@ -127,6 +127,18 @@ describe('a do cartão que parou de vir', () => {
     // A resposta continua à vista, para dar para desfazer no mesmo lugar.
     await repo.dispensarConta(1, ['2026-12']);
     expect(await ver(DEZEMBRO)).toEqual([[['2026-12', 'dispensada', false]], 0]);
+  });
+});
+
+describe('o próximo vencimento', () => {
+  it('não é a cobrança do cartão que já passou, e ainda pode aparecer', async () => {
+    await fixa({ descricao: 'Filmes', valor: 4000, dia: 3, meioId: cartao });
+    await fixa({ descricao: 'Aluguel', valor: 145000, dia: 28 });
+    const proximo = async (hoje: string) => {
+      const { itens } = await contasAPagar(repo, mes('2027-02-01', '2027-03-01'), hoje);
+      return [itens.filter((i) => i.situacao === 'a-vencer').length, proximoVencimento(itens, hoje)?.conta.descricao];
+    };
+    expect([await proximo('2027-01-03'), await proximo('2027-01-05')]).toEqual([[2, 'Filmes'], [2, 'Aluguel']]);
   });
 });
 
