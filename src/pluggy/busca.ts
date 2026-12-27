@@ -17,8 +17,8 @@ export const SITUACOES: Record<Situacao, string> = {
   falhou: 'A última atualização falhou',
 };
 export const DOS_INVESTIMENTOS: Record<AvisoDeInvestimentos, string> = {
-  'sem-permissao': 'falta autorizar os investimentos. No site da Pluggy, autorize o banco de novo e marque investimentos. '
-    + 'Se o código da conexão mudar, adicione o novo em Ajustes, Conexão com o banco.',
+  'sem-permissao': 'falta autorizar os investimentos. No site da Pluggy, autorize de novo e marque investimentos. '
+    + 'Se o código mudar, adicione o novo em Conexão com o banco.',
   aprovar: 'falta aprovar os investimentos no app do banco.',
   // Também quando só uma aplicação falha, e as outras chegam em dia.
   limite: 'as consultas deste mês acabaram. O que parou de se atualizar volta no mês que vem.',

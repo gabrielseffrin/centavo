@@ -4,20 +4,21 @@ import type { Investimento } from '@/dados/repositorio';
 import { diaCompleto, diaPorExtenso, hoje } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { acompanhar, AINDA_SEM_ID, type DadosDoRegistro, type Registro, type TipoDeRegistro } from '@/dominio/investimento';
+import { comMaiuscula } from '@/dominio/texto';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, CampoDeValor, Cartela, Interruptor, Linha, Tela, Texto } from '@/ui/basico';
+import { Botao, CampoDeValor, Cartela, Linha, LinhaDeLigar, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
-import { frasesDeRendimento, NOME_DO_REGISTRO } from '@/ui/investimentos';
+import { dizerRendimento, NOME_DO_REGISTRO } from '@/ui/investimentos';
 
 const ACAO: Record<TipoDeRegistro, string> = {
   inicial: 'Valor inicial', aplicacao: 'Aplicar', resgate: 'Resgatar', atualizacao: 'Atualizar valor',
 };
 const EXPLICACAO: Record<TipoDeRegistro, string> = {
-  inicial: 'O que você tinha aplicado quando cadastrou este investimento. Não entra no Resumo.',
-  aplicacao: 'Sai da sobra do salário no Resumo, sem contar como gasto.',
-  resgate: 'Informe o que caiu na conta. Volta para a sobra do salário no Resumo.',
-  atualizacao: 'Copie do app do banco. Se ele mostrar bruto e líquido, use sempre o líquido, que é o que você receberia.',
+  inicial: 'O que já estava lá no cadastro. Não mexe na sobra.',
+  aplicacao: 'Sai da sobra do salário, mas não é gasto.',
+  resgate: 'Quanto caiu na conta. Volta para a sobra do salário.',
+  atualizacao: 'Quanto o app do banco mostra. Entre bruto e líquido, use o líquido.',
 };
 
 export default function TelaDeRegistro() {
@@ -69,7 +70,7 @@ function Formulario({ investimento, existente, tipo }: {
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={dados.valor === 0} />}>
+    <Tela rodape={<Botao titulo={dados.valor === 0 ? 'Falta o valor' : 'Salvar'} aoTocar={salvar} ocupado={ocupado} desativado={dados.valor === 0} />}>
       <CampoDeValor valor={dados.valor} aoMudar={(valor) => mudar({ valor })} jaAberto={!existente} />
       <Texto cor="suave">{EXPLICACAO[tipo]}</Texto>
       <Cartela>
@@ -78,22 +79,19 @@ function Formulario({ investimento, existente, tipo }: {
             aoTocar={() => escolherDia(dados.data, (data) => mudar({ data }), { de: inicial?.data, ate: hoje() })} />
         )}
         {tipo === 'resgate' ? (
-          <Linha icone="checkmark-done-outline" titulo="Resgatei tudo" detalhe="Zera o investimento, qualquer que seja o valor"
-            direita={(
-              <Interruptor rotulo="Resgatei tudo" ligado={dados.total}
-                // No que o banco mostra, a conta à mão ficou velha: melhor digitar quanto caiu.
-                aoMudar={(total) => mudar({ total, valor: total && dados.valor === 0 && !investimento.noBanco ? antes.valor : dados.valor })} />
-            )} />
+          <LinhaDeLigar icone="checkmark-done-outline" titulo="Resgatei tudo" detalhe="O saldo vira zero" ligado={dados.total}
+            // No que o banco mostra, a conta à mão ficou velha: melhor digitar quanto caiu.
+            aoMudar={(total) => mudar({ total, valor: total && dados.valor === 0 && !investimento.noBanco ? antes.valor : dados.valor })} />
         ) : null}
       </Cartela>
       {dados.valor > 0 && !investimento.noBanco ? (
-        <Texto>{`Depois de salvar: ${formatarReais(depois.valor)}. ${frasesDeRendimento(depois.rendimento).ateAgora}`}</Texto>
+        <Texto>{`Depois de salvar: ${formatarReais(depois.valor)}. ${comMaiuscula(dizerRendimento(depois.rendimento))}`}</Texto>
       ) : null}
       {informadoNoDia.length > 0 && !investimento.noBanco ? (
         <Texto cor="suave">
           {informadoNoDia.some((r) => r.tipo === 'inicial')
-            ? 'O valor inicial é deste mesmo dia. Se ele já contava este dinheiro, corrija-o no histórico.'
-            : 'Você já informou o valor deste dia. Se ele já contava este dinheiro, atualize o valor de novo depois de salvar.'}
+            ? 'O valor inicial é deste mesmo dia. Se ele já incluía este dinheiro, corrija-o no histórico.'
+            : 'Você já informou o valor deste dia. Se ele já incluía este dinheiro, atualize de novo depois.'}
         </Texto>
       ) : null}
       {existente && tipo !== 'inicial' ? <Botao titulo="Apagar registro" tipo="perigo" aoTocar={remover} /> : null}

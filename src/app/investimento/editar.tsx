@@ -6,7 +6,7 @@ import type { Investimento } from '@/dados/repositorio';
 import { diaCompleto, hoje } from '@/dominio/datas';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, Campo, CampoDeReais, Cartela, Escolha, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, Campo, CampoDeReais, Cartela, Escolha, Linha, LinhaDeLigar, Secao, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
 import { ICONE_DO_INVESTIMENTO } from '@/ui/investimentos';
 
@@ -60,14 +60,15 @@ function Formulario({ existente, bancoMostraAlgo }: { existente: Investimento | 
   }
 
   async function remover() {
-    const aviso = 'O histórico some, e o Resumo deixa de contar o que você aplicou e resgatou aqui. Se você só resgatou o dinheiro, registre o resgate em vez de apagar.';
+    const mexe = existente!.registros.some((r) => r.tipo === 'aplicacao' || r.tipo === 'resgate');
+    const aviso = `O histórico some${mexe ? ' e a sobra do salário muda' : ''}. Se você só resgatou, registre o resgate.`;
     if (!(await confirmar(`Apagar ${existente!.nome}?`, aviso, 'Apagar'))) return;
     await repo.removerInvestimento(existente!.id);
     router.dismissTo('/investimentos');
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={nome.trim() === ''} />}>
+    <Tela rodape={<Botao titulo={nome.trim() === '' ? 'Falta o nome' : 'Salvar'} aoTocar={salvar} ocupado={ocupado} desativado={nome.trim() === ''} />}>
       {retomado ? (
         <Cartela>
           <Linha icone="create-outline" titulo="Continuando de onde você parou" />
@@ -80,7 +81,7 @@ function Formulario({ existente, bancoMostraAlgo }: { existente: Investimento | 
       ]} />
       <Campo rotulo="Nome" value={nome} onChangeText={(n) => mudar({ nome: n })} maxLength={40}
         placeholder={tipo === 'cofrinho' ? 'Reserva, viagem…' : 'CDB 110% do CDI'} />
-      <Campo rotulo="Onde está" value={instituicao} onChangeText={(i) => mudar({ instituicao: i })} maxLength={40}
+      <Campo rotulo="Onde está (opcional)" value={instituicao} onChangeText={(i) => mudar({ instituicao: i })} maxLength={40}
         placeholder={tipo === 'cofrinho' ? 'Mercado Pago' : 'Itaú'} />
       {tipo === 'cdb' ? (
         <Cartela>
@@ -92,17 +93,14 @@ function Formulario({ existente, bancoMostraAlgo }: { existente: Investimento | 
       ) : null}
       {existente && (bancoMostraAlgo || existente.noBanco) ? (
         <Cartela>
-          <Linha titulo="O banco já mostra este dinheiro" detalhe="Só o valor do banco entra no total"
-            direita={<Interruptor rotulo="O banco já mostra este dinheiro" ligado={noBanco} aoMudar={setNoBanco} />} />
+          <LinhaDeLigar titulo="O banco já mostra este dinheiro" detalhe="Só o valor do banco entra no total" ligado={noBanco} aoMudar={setNoBanco} />
         </Cartela>
       ) : null}
       {existente ? <Botao titulo="Apagar investimento" tipo="perigo" aoTocar={remover} /> : (
-        <Secao titulo="Já tem dinheiro lá?">
-          <CampoDeReais rotulo="Quanto tem hoje" valor={temHoje} aoMudar={(v) => mudar({ temHoje: v })} />
-          {temHoje > 0 ? <CampoDeReais rotulo="Quanto disso saiu do seu bolso, se souber" valor={aplicou} aoMudar={(v) => mudar({ aplicou: v })} /> : null}
-          <Texto tipo="nota" cor="suave">
-            O que já estava lá não mexe no Resumo. Se uma parte saiu do salário deste mês, não some essa parte aqui: salve e registre em Aplicar, com a data de hoje.
-          </Texto>
+        <Secao>
+          <CampoDeReais rotulo="Quanto já tem lá (opcional)" valor={temHoje} aoMudar={(v) => mudar({ temHoje: v })} />
+          {temHoje > 0 ? <CampoDeReais rotulo="Quanto disso você aplicou, se souber" valor={aplicou} aoMudar={(v) => mudar({ aplicou: v })} /> : null}
+          <Texto tipo="nota" cor="suave">Só o que já estava lá. O que saiu do salário deste mês, registre depois em Aplicar.</Texto>
           {tipo === 'cdb' ? <Texto tipo="nota" cor="suave">Se o banco mostrar bruto e líquido, use o líquido.</Texto> : null}
         </Secao>
       )}

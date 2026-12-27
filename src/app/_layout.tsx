@@ -77,7 +77,7 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
       <Stack.Screen name="investimento/registro" options={{ presentation: 'modal' }} />
       <Stack.Screen name="meio/[id]" options={{ title: '' }} />
       <Stack.Screen name="investimento/[id]" options={{ title: '' }} />
-      <Stack.Screen name="investimento/posicao" options={{ title: 'No banco' }} />
+      <Stack.Screen name="investimento/posicao" options={{ title: '' }} />
       <Stack.Screen name="categorias" options={{ title: 'Categorias e limites' }} />
       <Stack.Screen name="gastos" options={{ title: 'Gastos por mês' }} />
       <Stack.Screen name="categoria" options={{ title: '' }} />

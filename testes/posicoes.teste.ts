@@ -681,10 +681,10 @@ describe('como aparece', () => {
   });
 
   it.each<[Partial<DoBanco>, string]>([
-    [{}, 'Vence em 10/02/2028, rendeu R$ 812,40'],
-    [{ nome: 'RENDA MAIS FIC', classe: 'MUTUAL_FUND', subtipo: 'MULTIMARKET_FUND', vencimento: null }, 'Fundo multimercado, rendeu R$ 812,40'],
+    [{}, 'Vence em 10/02/2028'],
+    [{ nome: 'RENDA MAIS FIC', classe: 'MUTUAL_FUND', subtipo: 'MULTIMARKET_FUND', vencimento: null }, 'Fundo multimercado'],
     [{ subtipo: 'NOVIDADE', nome: 'X', vencimento: null, rendeu: null, aplicado: null }, 'Renda fixa'],
-    [{ situacao: 'PENDING', rendeu: 0 }, 'Em liquidação, vence em 10/02/2028, sem rendimento ainda'],
+    [{ situacao: 'PENDING', rendeu: 0 }, 'Em liquidação, vence em 10/02/2028'],
     [{ vencimento: null, rendeu: null, liquido: 900000 }, 'De R$ 10.000,00 aplicados'],
     [{ vencimento: null, rendeu: null, liquido: null, dia: '2026-12-16' }, 'Valor bruto, valor de 16/12'],
     [{ contaId: 'c', nome: 'Viagem', classe: null, subtipo: null, vencimento: null, rendeu: null, aplicado: null }, 'Reservado na conta'],
@@ -692,15 +692,16 @@ describe('como aparece', () => {
   ])('%j', (resto, esperado) => expect(detalhe(resto)).toBe(esperado));
 
   it('dentro do grupo, não repete o nome nem o vencimento', () => {
-    expect(detalhe({}, true)).toBe('Aplicado em 10/08/2026, rendeu R$ 812,40');
+    expect(detalhe({}, true)).toBe('Aplicado em 10/08/2026');
   });
 
   it('o topo diz o imposto e o que não dá para saber', () => {
     const frase = (rendeu: number, semRendimento: number, imposto: number) => fraseDaCarteira({ rendeu, semRendimento, imposto }).replace(/\u00a0/g, ' ');
-    expect(frase(104250, 0, 0)).toBe('Rendeu R$ 1.042,50 até agora.');
-    expect(frase(104250, 2, 23000)).toBe('Rendeu R$ 1.042,50 até agora, já sem R$ 230,00 de imposto. Sem contar 2 em que o banco não deixa saber.');
-    expect(frase(0, 3, 0)).toBe('O banco não diz quanto rendeu.');
-    expect(frase(0, 0, 0)).toBe('Sem rendimento registrado ainda.');
+    expect(frase(104250, 0, 0)).toBe('Rendeu R$ 1.042,50');
+    expect(frase(104250, 2, 23000)).toBe('Rendeu R$ 1.042,50, já sem o imposto. Sem contar 2 em que o banco não deixa saber.');
+    expect(frase(0, 3, 0)).toBe('O banco não diz quanto rendeu');
+    expect(frase(0, 0, 0)).toBe('Sem rendimento ainda');
+    expect(frase(-5000, 0, 0)).toBe('Perdeu R$ 50,00');
   });
 
   it('a escolha da pessoa vem antes do motivo do app', () => {
