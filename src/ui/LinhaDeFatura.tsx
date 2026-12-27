@@ -6,6 +6,7 @@ import { formatarReais } from '@/dominio/dinheiro';
 import { datasDaFatura } from '@/dominio/fatura';
 import type { Periodo } from '@/dominio/periodo';
 import { deOndeSai } from '@/dominio/sobra';
+import { comMaiuscula } from '@/dominio/texto';
 import { useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from './avisos';
 import { Botao, Dinheiro, Texto } from './basico';
@@ -27,14 +28,15 @@ export function descricaoDaFatura({ cartao, competencia, situacao }: Fatura, hoj
 export function comoEstaAFatura(fatura: Fatura, hoje: Dia): string {
   const { fechamento } = datasDaFatura(fatura.competencia, fatura.cartao.ciclo);
   switch (fatura.situacao) {
-    case 'aberta': return `Fecha ${emDias(diasEntre(hoje, fechamento))}`;
+    case 'aberta': return `Fecha ${emDias(diasEntre(hoje, fechamento))}${fatura.previsto > 0 ? `, com mais ${formatarReais(fatura.previsto)} previstos` : ''}`;
     case 'futura': return `Fecha em ${diaCurto(fechamento)}`;
     case 'paga': return 'Paga';
+    case 'vencida': return fatura.total > 0 ? 'Venceu e não está marcada como paga' : 'Nada a pagar';
     default: return descricaoDaFatura(fatura, hoje);
   }
 }
 
-export const podePagar = ({ situacao }: Fatura) => situacao === 'fechada' || situacao === 'vencida';
+export const podePagar = ({ situacao, total }: Fatura) => total > 0 && (situacao === 'fechada' || situacao === 'vencida');
 
 /** Uma fatura em "A pagar". `periodo` é o que o Resumo mostra. */
 export function LinhaDeFatura({ fatura, hoje, periodo, repetido }: {
@@ -81,7 +83,7 @@ export function LinhaDeFatura({ fatura, hoje, periodo, repetido }: {
         </View>
         <View style={falta ? { minHeight: 40, paddingRight: 90 * fontScale } : undefined}>
           <Texto tipo="nota" cor={situacao === 'vencida' ? 'alerta' : 'suave'}>{[qual, descricaoDaFatura(fatura, hoje)].filter(Boolean).join('. ')}</Texto>
-          {parte ? <Texto tipo="nota" cor="suave">{`${parte[0]!.toUpperCase()}${parte.slice(1)}`}</Texto> : null}
+          {parte ? <Texto tipo="nota" cor="suave">{comMaiuscula(parte)}</Texto> : null}
         </View>
       </Pressable>
       {falta ? <View style={{ position: 'absolute', right: 0, bottom: 0 }}><Botao justo titulo="Já paguei" tipo="vazado" aoTocar={() => void jaPaguei()} /></View> : null}

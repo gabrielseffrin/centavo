@@ -69,7 +69,7 @@ function Formulario({ parte, falta }: { parte: Parte; falta: Centavos }) {
 
   return (
     <Tela rodape={falta === 0 ? undefined : (
-      <Botao titulo={devolver ? 'Devolvi' : 'Recebi'} ocupado={ocupado} desativado={valor === 0}
+      <Botao titulo={valor === 0 ? 'Falta o valor' : devolver ? 'Devolvi' : 'Recebi'} ocupado={ocupado} desativado={valor === 0}
         aoTocar={() => void registrar()} />
     )}>
       <Stack.Screen options={{ title: `Parte de ${nome}` }} />
@@ -78,18 +78,20 @@ function Formulario({ parte, falta }: { parte: Parte; falta: Centavos }) {
         <Texto tipo="nota" cor="suave">{falta === 0 ? 'Nada falta nesta fatura' : devolver ? 'a devolver' : 'a receber'}</Texto>
         <Texto tipo="nota" cor="suave">{`${cartao.nome}, ${mesPorExtenso(competencia).toLowerCase()}`}</Texto>
       </View>
-      <Cartela>
-        <Linha titulo={parte.valor < 0 ? 'Estornos' : 'Comprou'} direita={<Dinheiro tipo="forte" valor={Math.abs(parte.valor)} />} />
-        <Linha titulo={devolveu ? 'Você devolveu' : 'Já mandou'} direita={<Dinheiro tipo="forte" valor={Math.abs(recebido)} />} />
-      </Cartela>
+      {recebido === 0 ? null : (
+        <Cartela>
+          <Linha titulo={parte.valor < 0 ? 'Estornos' : 'Comprou'} direita={<Dinheiro tipo="forte" valor={Math.abs(parte.valor)} />} />
+          <Linha titulo={devolveu ? 'Você devolveu' : 'Já mandou'} direita={<Dinheiro tipo="forte" valor={Math.abs(recebido)} />} />
+        </Cartela>
+      )}
       {falta === 0 ? null : (
         <>
           <CampoDeReais rotulo={devolver ? 'Quanto você devolveu' : 'Quanto recebeu'} valor={valor} aoMudar={setValor} />
-          {fechada ? null : <Texto tipo="nota" cor="suave">A fatura ainda está aberta. O que entrar depois aparece aqui como falta.</Texto>}
+          {fechada ? null : <Texto tipo="nota" cor="suave">Fatura aberta: este valor ainda pode mudar.</Texto>}
           {devolver ? null : (
             <Texto tipo="nota" cor="suave">
               {doBanco?.temConta ? `Se vier por Pix, não marque aqui: ele aparece em Para conferir. Se o app não perguntar, abra o Pix e diga que é a parte de ${nome}.`
-                : 'Não lance este dinheiro como receita: esta parte já está fora dos seus gastos, e ele contaria duas vezes. Se já lançou, apague a receita.'}
+                : 'Não lance este dinheiro como receita: contaria duas vezes. Se já lançou, apague a receita.'}
             </Texto>
           )}
         </>
