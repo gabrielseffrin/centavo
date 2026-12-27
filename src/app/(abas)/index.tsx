@@ -14,6 +14,7 @@ import { periodoDoDia, somarDias } from '@/dominio/periodo';
 import { fraseDaSobra, fraseDoMes } from '@/dominio/sobra';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
+import { Abrindo } from '@/ui/Abertura';
 import { Barra, Botao, Cartela, Dinheiro, Icone, Linha, LinhaQueAbre, Secao, SeletorDeMes, Tela, Texto, Total } from '@/ui/basico';
 import { ContasAPagar } from '@/ui/ContasAPagar';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
@@ -49,7 +50,7 @@ export default function Resumo() {
   // Sem internet, ou se o app trancar no meio, a próxima abertura busca.
   useEffect(() => { buscarCompras(repo).catch(() => {}); }, [repo]);
 
-  if (!faturas || !resumo || !investimentos || !backup || !doBanco || !divisao || !gastos) return null;
+  if (!faturas || !resumo || !investimentos || !backup || !doBanco || !divisao || !gastos) return <Abrindo />;
 
   const { regra, periodo, aPagar, proximos, fixasPorMes } = resumo;
   const mesDeAgora = periodoDoDia(agora, regra).mes;

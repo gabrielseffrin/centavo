@@ -62,9 +62,12 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
     await (await cofre.criarCofre(SENHA)).closeAsync();
     await cofre.ativarBiometria(SENHA);
     expect(await cofre.biometriaAtiva()).toBe(true);
-    await (await cofre.abrirComBiometria()).closeAsync();
+    const aoLer = vi.fn();
+    await (await cofre.abrirComBiometria(aoLer)).closeAsync();
+    expect(aoLer).toHaveBeenCalledOnce();
     digitalNovaCadastrada();
-    await expect(cofre.abrirComBiometria()).rejects.toBeInstanceOf(cofre.BiometriaInvalidada);
+    await expect(cofre.abrirComBiometria(aoLer)).rejects.toBeInstanceOf(cofre.BiometriaInvalidada);
+    expect(aoLer).toHaveBeenCalledOnce();
     expect(await cofre.biometriaAtiva()).toBe(false);
     await (await cofre.abrirComSenha(SENHA)).closeAsync();
   });

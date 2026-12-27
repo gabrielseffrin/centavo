@@ -1,6 +1,6 @@
 import { getDocumentAsync } from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, View } from 'react-native';
 import { problemaDaSenha } from '@/dominio/senha';
 import { restaurarBackup } from '@/seguranca/backup';
@@ -9,6 +9,7 @@ import {
   BiometriaInvalidada, BiometriaNaoLida, criarCofre, esperaParaTentar,
 } from '@/seguranca/cofre';
 import { useSessao } from '@/seguranca/Sessao';
+import { SimboloDaEntrada } from './Abertura';
 import { avisar, confirmar, mensagemDe } from './avisos';
 import { Botao, CampoDeSenha, CampoDeSenhaNova, Interruptor, Tela, Texto } from './basico';
 import { espaco } from './tema';
@@ -23,9 +24,10 @@ export function Acesso() {
   return <Entrar />;
 }
 
-function Cabecalho({ titulo, texto }: { titulo: string; texto?: string }) {
+function Cabecalho({ titulo, texto, simbolo }: { titulo: string; texto?: string; simbolo?: ReactNode }) {
   return (
     <View style={{ gap: espaco.p, marginTop: espaco.xg }}>
+      {simbolo}
       <Texto tipo="destaque">{titulo}</Texto>
       {texto ? <Texto cor="suave">{texto}</Texto> : null}
     </View>
@@ -61,7 +63,7 @@ function CriarSenha({ aoRestaurar }: { aoRestaurar: () => void }) {
 
   return (
     <Tela topo>
-      <Cabecalho titulo="Centavo" texto="Seus dados ficam cifrados neste aparelho. Crie uma senha diferente da do celular." />
+      <Cabecalho simbolo={<SimboloDaEntrada />} titulo="Centavo" texto="Seus dados ficam cifrados neste aparelho. Crie uma senha diferente da do celular." />
       <View style={{ gap: espaco.m }}>
         <CampoDeSenhaNova rotulo="Senha" value={senha} onChangeText={setSenha} />
         <CampoDeSenha rotulo="Repita a senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} onSubmitEditing={criar} />
@@ -92,14 +94,17 @@ function Entrar() {
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [comBiometria, setComBiometria] = useState(false);
+  /** A biometria já foi aceita, e os dados estão abrindo. */
+  const [abrindo, setAbrindo] = useState(false);
   const [espera, setEspera] = useState(0);
   const jaPediu = useRef(false);
 
   const usarBiometria = useCallback(async () => {
     setErro(null);
     try {
-      abrir(await abrirComBiometria());
+      abrir(await abrirComBiometria(() => setAbrindo(true)));
     } catch (e) {
+      setAbrindo(false);
       // Cancelar a leitura não é erro: o campo de senha continua ali.
       if (e instanceof BiometriaNaoLida && e.cancelada) return;
       if (e instanceof BiometriaInvalidada) setComBiometria(false);
@@ -130,7 +135,7 @@ function Entrar() {
   }, [espera]);
 
   async function entrar() {
-    if (senha === '' || espera > 0) return;
+    if (senha === '' || espera > 0 || abrindo) return;
     setOcupado(true);
     setErro(null);
     try {
@@ -145,12 +150,12 @@ function Entrar() {
 
   return (
     <Tela topo>
-      <Cabecalho titulo="Centavo" />
+      <Cabecalho simbolo={<SimboloDaEntrada girando={abrindo} />} titulo="Centavo" />
       <CampoDeSenha rotulo="Senha" value={senha} onChangeText={setSenha} onSubmitEditing={entrar}
         editable={espera <= 0} erro={espera > 0 ? `Muitas tentativas. Tente de novo em ${relogio(espera)}.` : erro} />
       <View>
-        <Botao titulo="Entrar" aoTocar={entrar} ocupado={ocupado} desativado={senha === '' || espera > 0} />
-        {comBiometria ? <Botao titulo="Usar biometria" tipo="vazado" aoTocar={usarBiometria} desativado={ocupado} /> : null}
+        <Botao titulo="Entrar" aoTocar={entrar} ocupado={ocupado} desativado={senha === '' || espera > 0 || abrindo} />
+        {comBiometria ? <Botao titulo="Usar biometria" tipo="vazado" aoTocar={usarBiometria} desativado={ocupado || abrindo} /> : null}
       </View>
     </Tela>
   );

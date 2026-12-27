@@ -189,8 +189,9 @@ export async function desativarBiometria(): Promise<void> {
 /**
  * Só com o app em primeiro plano. Fora dele o Android ignora o pedido sem avisar, a leitura nunca termina, e o
  * expo-secure-store recusa todas as seguintes até o app ser fechado.
+ * `aoLer` avisa que a biometria foi aceita, antes de abrir os dados.
  */
-export async function abrirComBiometria(): Promise<Banco> {
+export async function abrirComBiometria(aoLer?: () => void): Promise<Banco> {
   const chave = await SecureStore.getItemAsync(BIOMETRIA, OPCOES_BIOMETRIA).catch((erro: unknown) => {
     throw new BiometriaNaoLida(String(erro));
   });
@@ -198,6 +199,7 @@ export async function abrirComBiometria(): Promise<Banco> {
     await desativarBiometria();
     throw new BiometriaInvalidada();
   }
+  aoLer?.();
   return abrirDados(chave);
 }
 
