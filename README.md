@@ -4,6 +4,59 @@
 
 Controle financeiro pessoal para Android. Os dados ficam cifrados no aparelho: não há servidor, conta nem analytics. A conexão com o banco, pela Pluggy, é opcional, e o Android barra qualquer outro endereço.
 
+## Telas
+
+Pessoas, lojas, bancos e valores são inventados.
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/telas/resumo-escuro.png">
+        <img src="assets/telas/resumo.png" alt="Tela Resumo: sobram R$ 2.905,90 do salário de dezembro, com as faturas a pagar, as contas fixas e os gastos do mês.">
+      </picture>
+      <br>Quanto sobra do salário
+    </td>
+    <td width="33%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/telas/nota-escuro.png">
+        <img src="assets/telas/nota.png" alt="Tela Novo lançamento, preenchida pela foto de uma nota: R$ 64,80, Educação, Livraria do Centro, no Cartão verde.">
+      </picture>
+      <br>Lançar pela foto da nota
+    </td>
+    <td width="33%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/telas/banco-escuro.png">
+        <img src="assets/telas/banco.png" alt="Tela Para conferir: três compras prontas para lançar e duas perguntas, uma sobre compra repetida e outra sobre R$ 370,00 que entraram na conta.">
+      </picture>
+      <br>Conferir o que vem do banco
+    </td>
+  </tr>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/telas/gastos-escuro.png">
+        <img src="assets/telas/gastos.png" alt="Tela Gastos por mês: gráfico de julho a dezembro e a lista de categorias, com o limite de Restaurante ultrapassado.">
+      </picture>
+      <br>Gastos e limites do mês
+    </td>
+    <td width="33%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/telas/fatura-escuro.png">
+        <img src="assets/telas/fatura.png" alt="Tela da fatura de janeiro do Cartão azul: R$ 1.952,00, sendo R$ 1.582,00 de quem usa o app e R$ 370,00 de Ana.">
+      </picture>
+      <br>Fatura dividida por pessoa
+    </td>
+    <td width="33%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/telas/investimentos-escuro.png">
+        <img src="assets/telas/investimentos.png" alt="Tela Investimentos: R$ 13.484,70 no total, entre o que veio do banco e o que foi cadastrado à mão.">
+      </picture>
+      <br>Investimentos
+    </td>
+  </tr>
+</table>
+
 ## Rodar
 
 Precisa do Node 24 (`.nvmrc`).
