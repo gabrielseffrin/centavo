@@ -63,7 +63,7 @@ function CriarSenha({ aoRestaurar }: { aoRestaurar: () => void }) {
     <Tela topo>
       <Cabecalho titulo="Centavo" texto="Seus dados ficam cifrados neste aparelho. Crie uma senha diferente da do celular." />
       <View style={{ gap: espaco.m }}>
-        <CampoDeSenhaNova rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} />
+        <CampoDeSenhaNova rotulo="Senha" value={senha} onChangeText={setSenha} />
         <CampoDeSenha rotulo="Repita a senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} onSubmitEditing={criar} />
         {temBiometria ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: espaco.m }}>
@@ -146,7 +146,7 @@ function Entrar() {
   return (
     <Tela topo>
       <Cabecalho titulo="Centavo" />
-      <CampoDeSenha rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} onSubmitEditing={entrar}
+      <CampoDeSenha rotulo="Senha" value={senha} onChangeText={setSenha} onSubmitEditing={entrar}
         editable={espera <= 0} erro={espera > 0 ? `Muitas tentativas. Tente de novo em ${relogio(espera)}.` : erro} />
       <View>
         <Botao titulo="Entrar" aoTocar={entrar} ocupado={ocupado} desativado={senha === '' || espera > 0} />
