@@ -1,9 +1,9 @@
 import { comoPagamentoDe, lerContas, nomeDaOcorrencia, pagasPeloBanco, type Conta } from '@/dados/contas';
 import { emAberto, entrouNaConta, lerCandidatos, type Candidato } from '@/dados/entradas';
 import type { CompraDoBanco, DadosDoLancamento, Pessoa, Repositorio } from '@/dados/repositorio';
-import { chaveDoNome, mesmaNoBanco, nomeDaLoja, parecidos, vizinhas, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
+import { chaveDoNome, mesmaNoBanco, mesmoValor, nomeDaLoja, parecidos, vizinhas, type FaltaConferir, type Lancado } from '@/dominio/comprasDoBanco';
 import type { Reconhecida } from '@/dominio/contasFixas';
-import { diasEntre, hoje } from '@/dominio/datas';
+import { diaCurto, diasEntre, hoje } from '@/dominio/datas';
 import { comprasDevolvidas } from '@/dominio/devolucoes';
 import { formatarReais } from '@/dominio/dinheiro';
 import { entreContasProprias, FOLGA_DO_SALARIO, podeSerSalario } from '@/dominio/entradas';
@@ -23,6 +23,8 @@ export type CompraParaLancar = CompraDoBanco & {
   sugerido: Pessoa | null;
   /** Null se o banco não deixou dúvida e nada do que já foi lançado se parece com ela. */
   duvida: string | null;
+  /** Como se responde: a uma opção só, com sim ou não. Null se `duvida` é um aviso, e não uma pergunta. */
+  resposta: 'sim-ou-nao' | 'qual' | null;
   parecidos: Lancado[];
   /** O salário previsto, ou a parte de alguém no cartão. */
   candidatos: Candidato[];
@@ -35,18 +37,18 @@ export type CompraParaLancar = CompraDoBanco & {
 
 const DUVIDAS: Record<FaltaConferir, string> = {
   moeda: 'O banco só mandou o valor em outra moeda.',
-  parcelas: 'O banco deixou dúvida sobre as parcelas. Confira também o valor e o dia.',
+  parcelas: 'O banco não deixou claras as parcelas. Confira também o valor e o dia.',
   dia: 'O banco não disse o dia da compra.',
-  pagamento: 'Tem o mesmo valor de um pagamento da fatura. Se for ele, deixe de fora.',
-  'talvez-fatura': 'Pode ser o pagamento da fatura de um cartão. Se o cartão já está no Centavo, deixe de fora.',
-  'talvez-guardado': 'Pode ser dinheiro que você guardou. Se for, deixe de fora.',
-  propria: 'Veio de outra conta sua. Se é o seu salário, toque em Conferir. Se só mudou de lugar, deixe de fora.',
-  emprestimo: 'Parece empréstimo, que você ainda vai pagar. Para não contar como ganho, deixe de fora.',
+  pagamento: 'Mesmo valor de um pagamento da fatura. Se for ele, deixe de fora.',
+  'talvez-fatura': 'Parece pagamento de fatura. Se o cartão está no Centavo, deixe de fora.',
+  'talvez-guardado': 'Você guardou este dinheiro? Então deixe de fora.',
+  propria: 'Veio de outra conta sua. Se não é salário, deixe de fora.',
+  emprestimo: 'Parece empréstimo. Deixe de fora para não contar como ganho.',
 };
 /** As mesmas dúvidas, no dinheiro que entrou. */
 const DUVIDAS_DA_ENTRADA: Partial<typeof DUVIDAS> = {
-  'talvez-fatura': 'Pode ser o pagamento de uma fatura que voltou para a conta. Se for, deixe de fora.',
-  'talvez-guardado': 'Pode ser dinheiro seu voltando de um investimento. Se for, deixe de fora.',
+  'talvez-fatura': 'Parece pagamento de fatura que voltou. Se for, deixe de fora.',
+  'talvez-guardado': 'Voltou de um investimento seu? Então deixe de fora.',
 };
 
 /** O nome no banco, já limpo. O dinheiro que entrou vem com outros títulos na frente. */
@@ -57,21 +59,18 @@ function categoriaDaEntrada({ descricao, operacao }: CompraDoBanco): string {
   return ehEstorno(descricao) ? 'Estorno' : 'Outras receitas';
 }
 
-function duvidaDosCandidatos(candidatos: Candidato[]): string {
-  const [um, ...outros] = candidatos;
-  if (outros.length > 0) return 'Pode ser um destes. Se for, toque em É este.';
-  return um!.tipo === 'salario' ? `Pode ser ${um!.entrada.descricao}, que o app já espera. Se for, toque em É este.`
-    : `Pode ser a parte de ${um!.nome} no cartão. Se for, toque em É este.`;
-}
+const oCandidato = (c: Candidato): string => (c.tipo === 'parte' ? `É a parte de ${c.nome} no cartão? ${c.detalhe}.`
+  : `É ${c.entrada.descricao}? ${formatarReais(c.valor)} previstos para ${diaCurto(c.dia)}.`);
 
-function duvidaDaMesma(compra: CompraDoBanco, { outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio = 'outro cartão'): string {
-  const outroFinal = compra.final && outra.final && compra.final !== outra.final && outra.meioId === compra.meioId;
-  const cartoes = outroFinal ? ` Uma é do cartão final ${compra.final} e a outra, do ${outra.final}.` : '';
-  return `${semCartoes({ outra, versao }, meio)}${cartoes}`;
-}
+/** O nome, o valor e o dia do que já foi lançado: a compra de outra loja, com valor parecido, se descobre por eles. */
+const comoFoiLancado = ({ valor, parcelas, data }: Lancado, onde?: string) =>
+  `${formatarReais(valor)}${parcelas > 1 ? ` em ${parcelas}x,` : ''} em ${diaCurto(data)}${onde ? `, ${onde}` : ''}.`;
 
-function semCartoes({ outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio: string): string {
-  if (versao && outra.lancamentoId) return 'Pode ser uma que você já lançou, com o valor final.';
+const finaisDiferentes = (compra: CompraDoBanco, outra: CompraDoBanco): string => (
+  !compra.final || !outra.final || compra.final === outra.final || outra.meioId !== compra.meioId ? ''
+    : ` Uma é do cartão final ${compra.final} e a outra, do ${outra.final}.`);
+
+function pareceAMesma({ outra, versao }: { outra: CompraDoBanco; versao: boolean }, meio = 'outro cartão'): string {
   const quem = outra.situacao === 'fora' ? 'você deixou de fora' : outra.situacao === 'lancada' && !outra.lancamentoId ? 'você apagou' : 'o banco também mostrou';
   const como = !versao ? `em ${meio}` : outra.motivo === 'moeda' ? 'em outra moeda' : `por ${formatarReais(outra.valor)}`;
   return `Parece a mesma que ${quem} ${como}. Se for, deixe de fora.`;
@@ -103,6 +102,7 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
   /** Para o estorno, só a categoria interessa, e a da conta fixa também serve. */
   const categoriaDaLoja = new Map([...nomes].reverse().filter((n) => n.tipo === 'gasto' && n.categoriaId !== null).map((n) => [comoSeChama(n.tipo, n.noCartao === 1, n.doBanco), n.categoriaId]));
   const idDe = (tipo: string, nome: string | null) => categorias.find((c) => c.tipo === tipo && c.nome === nome)?.id ?? null;
+  const nomeDoMeio = (id: number) => meios.find((m) => m.id === id)?.nome;
   const pertoDe = vizinhas(compras);
   const primeiro = compras.filter((c) => c.situacao === 'nova').at(-1)?.dia;
   const [livres, candidatos, fixas] = await Promise.all([primeiro ? repo.lancamentosLivres(somarDias(primeiro, -60)) : [], lerCandidatos(repo, compras, hoje()), lerContas(repo)]);
@@ -129,7 +129,7 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
     const podeSer = emAberto(compra) ? candidatos.de(compra) : [];
     if (compra.situacao !== 'nova') {
       const mudou = compra.motivo === 'valor' && compra.valorLancado !== null;
-      return { ...compra, dados, semConta, ...dono, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, parecidos: [], candidatos: podeSer, paga: null, contas: [] };
+      return { ...compra, dados, semConta, ...dono, duvida: mudou ? `O banco agora mostra este valor. O seu lançamento está com ${formatarReais(compra.valorLancado!)}.` : null, resposta: null, parecidos: [], candidatos: podeSer, paga: null, contas: [] };
     }
     const mesma = mesmaNoBanco(compra, pertoDe(compra));
     const daVersao = mesma?.versao && mesma.outra.lancamentoId ? await repo.lancamento(mesma.outra.lancamentoId) : null;
@@ -140,21 +140,33 @@ export async function comprasParaLancar(repo: Repositorio): Promise<CompraParaLa
     const pagaAMao = livres.filter((l) => jaPagas.some((p) => p.lancamentoId === l.id) && !iguais.includes(l));
     const motivo = compra.motivo as FaltaConferir | null;
     const entrou = entrouNaConta(compra);
-    const duvida = (): string | null => {
-      if (mesma) return duvidaDaMesma(compra, mesma, meios.find((m) => m.id === mesma.outra.meioId)?.nome);
-      if (podeSer.length > 0) return duvidaDosCandidatos(podeSer);
-      if (confirmado.length > 0) return `Pode ser ${confirmado[0]!.descricao}, que você já confirmou. Se for, toque em É este, e fica o valor do banco.`;
-      if (motivo && !(motivo === 'propria' && iguais.length > 0)) return (entrou && DUVIDAS_DA_ENTRADA[motivo]) || DUVIDAS[motivo];
-      if (iguais.length > 0) return `Pode ser ${entrou ? 'um' : 'uma'} que você já lançou. Se for, toque em ${entrou ? 'É este' : 'É esta'}.`;
-      if (pagaAMao.length > 0) return `Pode ser ${pagaAMao[0]!.descricao}, que você já lançou. Se for, toque em É esta, e fica o valor do banco.`;
-      if (!contas[0] || contas[0].certa) return null;
-      return contas.length > 1 ? 'Pode ser uma destas contas fixas. Se for, toque em É esta.'
-        : `Pode ser ${nomeDaOcorrencia(contas[0].conta.descricao, contas[0].mes)}. Se for, toque em É esta.`;
-    };
-    const pergunta = duvida();
-    const paga = pergunta ? null : contas[0] ?? null;
+    const jaLancados = [...confirmado, ...iguais, ...pagaAMao];
+    const uma = podeSer.length + (jaLancados.length || contas.length) === 1;
+    const [jaLancada, conta] = [jaLancados[0], contas[0]];
+    // As mesmas regras de `ligarCompra`: a pendente só não muda o valor de uma que o banco já cobrou.
+    const mudaria = (l: Lancado) => !mesmoValor(l.valor, compra.valor, compra.parcelas) && !(compra.pendente && compras.some((c) => c.lancamentoId === l.id && !c.pendente));
+    const fica = motivo !== 'moeda' && jaLancados.some(mudaria) ? ' Se for, fica o valor do banco.' : '';
+    /** O que ela pode ser, dito de uma vez quando é uma coisa só. */
+    function qual(): string {
+      if (!uma) return `${entrou ? 'É um destes?' : jaLancados.length > 0 ? 'É uma destas?' : 'É uma destas contas fixas?'}${fica}`;
+      if (podeSer[0]) return oCandidato(podeSer[0]);
+      if (!jaLancada) return `É ${nomeDaOcorrencia(conta!.conta.descricao, conta!.mes)}? Prevista para ${diaCurto(conta!.dia)}, ${formatarReais(conta!.conta.valor)}.`;
+      if (iguais.length === 0) return `É ${jaLancada.descricao}, que você já ${entrou ? 'confirmou' : 'lançou'}? ${comoFoiLancado(jaLancada)}${fica}`;
+      return `Você já lançou ${entrou ? 'este valor' : 'esta'}? ${jaLancada.descricao}, ${comoFoiLancado(jaLancada, nomeDoMeio(jaLancada.meioId))}${fica}`;
+    }
+    function emDuvida(): Pick<CompraParaLancar, 'duvida' | 'resposta'> {
+      const pergunta = (mais = '') => ({ duvida: `${qual()}${mais}`, resposta: uma ? 'sim-ou-nao' : 'qual' } as const);
+      const aviso = (duvida: string | null) => ({ duvida, resposta: null });
+      const cartoes = mesma ? finaisDiferentes(compra, mesma.outra) : '';
+      if (mesma) return daVersao ? pergunta(cartoes) : aviso(`${pareceAMesma(mesma, nomeDoMeio(mesma.outra.meioId))}${cartoes}`);
+      if (podeSer.length > 0 || confirmado.length > 0) return pergunta();
+      if (motivo && !(motivo === 'propria' && iguais.length > 0)) return aviso((entrou && DUVIDAS_DA_ENTRADA[motivo]) || DUVIDAS[motivo]);
+      return jaLancada || (conta && !conta.certa) ? pergunta() : aviso(null);
+    }
+    const { duvida, resposta } = emDuvida();
+    const paga = duvida ? null : conta ?? null;
     return {
-      ...compra, dados: paga ? comoPagamentoDe(dados, paga) : dados, semConta, ...dono, duvida: pergunta, parecidos: [...confirmado, ...iguais, ...pagaAMao], candidatos: podeSer,
+      ...compra, dados: paga ? comoPagamentoDe(dados, paga) : dados, semConta, ...dono, duvida, resposta, parecidos: jaLancados, candidatos: podeSer,
       paga, contas: paga ? [] : contas,
     };
   }));

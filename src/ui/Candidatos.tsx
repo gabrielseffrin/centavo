@@ -23,7 +23,7 @@ const comoPrevista = ({ dia, conta }: Reconhecida<Conta>) => `Prevista para ${di
 
 /** Null se a pessoa fechar a pergunta. */
 export async function perguntarSeE(paga: Reconhecida<Conta>): Promise<boolean | null> {
-  const resposta = await escolherEntre(`É ${nomeDaOcorrencia(paga.conta.descricao, paga.mes)}?`, `${comoPrevista(paga)}. Se for, ela fica paga e sai do que falta pagar.`, ['É outro gasto', 'É esta conta']);
+  const resposta = await escolherEntre(`É ${nomeDaOcorrencia(paga.conta.descricao, paga.mes)}?`, `${comoPrevista(paga)}. Se for, fica paga.`, ['É outro gasto', 'É esta conta']);
   return resposta && resposta === 'É esta conta';
 }
 

@@ -378,7 +378,7 @@ describe('o que o banco mostra', () => {
     const id = await fixa({ descricao: 'Academia' });
     await repo.criarLancamento(gasto({ descricao: 'Academia', contaFixa: { contaId: id, mes: '2026-12' } }));
     await receber([saiu({ descricao: 'PAG BOLETO FIBRA LUA' })]);
-    expect((await novas()).map((c) => [c.duvida, c.parecidos.length])).toEqual([['Pode ser uma que você já lançou. Se for, toque em É esta.', 1]]);
+    expect((await novas()).map((c) => [c.duvida, c.parecidos.length])).toEqual([['Você já lançou esta? Academia, R$\u00a0100,00 em 14/12, Conta.', 1]]);
   });
 
   it('a pendente repetida não toma o mês da final', async () => {
@@ -443,7 +443,7 @@ describe('o que o banco mostra', () => {
     await fixa({ descricao: 'Aluguel', valor: 150000 });
     await receber([saiu({ descricao: 'PIX ENVIADO JOSE LIMA', valor: 151000 })]);
     const [duvida] = await novas();
-    expect([duvida!.duvida, duvida!.paga]).toEqual(['Pode ser Aluguel de dezembro. Se for, toque em É esta.', null]);
+    expect([duvida!.duvida, duvida!.paga]).toEqual(['É Aluguel de dezembro? Prevista para 15/12, R$\u00a01.500,00.', null]);
     await repo.lancarCompra(duvida!, comoPagamentoDe(duvida!.dados, duvida!.contas[0]!));
     irPara('2027-01-16');
     await receber([saiu({ descricao: 'PIX ENVIADO JOSE LIMA', valor: 170000, data: '2027-01-15' })]);
@@ -455,7 +455,7 @@ describe('o que o banco mostra', () => {
     await repo.criarLancamento(gasto({ valor: 10000, contaFixa: { contaId: id, mes: '2026-12' } }));
     await receber([saiu({ valor: 11800, data: '2026-12-15' })]);
     const [doBanco] = await novas();
-    expect([doBanco!.duvida, doBanco!.paga, doBanco!.parecidos.length]).toEqual(['Pode ser Internet, que você já lançou. Se for, toque em É esta, e fica o valor do banco.', null, 1]);
+    expect([doBanco!.duvida, doBanco!.paga, doBanco!.parecidos.length]).toEqual(['É Internet, que você já lançou? R$\u00a0100,00 em 14/12. Se for, fica o valor do banco.', null, 1]);
     await repo.ligarCompra(doBanco!.id, doBanco!.parecidos[0]!.id);
     expect([await novas(), await valorDa(id), await aPagar()]).toEqual([[], 11800, []]);
   });

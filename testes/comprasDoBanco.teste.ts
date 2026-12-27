@@ -136,10 +136,30 @@ describe('não duplica o que já foi lançado', () => {
     expect((await repo.comprasDoBanco()).map((c) => [c.situacao, c.lancadaDaqui])).toEqual([['lancada', false], ['lancada', false]]);
   });
 
+  it.each([['pendente', true], ['cobrada', false]])('com outro valor, a %s avisa que fica o do banco, e é o que acontece', async (_, pendente) => {
+    const id = await repo.criarLancamento(manual({ valor: 10000, descricao: 'Bistrô' }));
+    await receber([compra({ descricao: 'BISTRO LUA', valor: 11000, pendente, ramo: '5812' })]);
+    const [uma] = await novas();
+    expect(uma!.duvida).toBe('Você já lançou esta? Bistrô, R$\u00a0100,00 em 20/12, Cartão. Se for, fica o valor do banco.');
+    await repo.ligarCompra(uma!.id, id);
+    expect(await lancamentos()).toEqual([['Bistrô', 11000]]);
+  });
+
+  it('a pendente não muda o valor da que o banco já cobrou, e a pergunta não diz que muda', async () => {
+    const id = await repo.criarLancamento(manual({ valor: 10000, descricao: 'Bistrô' }));
+    await receber([compra({ id: 'c', descricao: 'BISTRO LUA', valor: 11000, pendente: false, ramo: '5812' })]);
+    await repo.ligarCompra((await novas())[0]!.id, id);
+    await receber([compra({ id: 'c', descricao: 'BISTRO LUA', valor: 11000, pendente: false, ramo: '5812' }), compra({ id: 'p', descricao: 'BISTRO LUA', valor: 10000, ramo: '5812' })]);
+    const [pendente] = await novas();
+    expect(pendente?.duvida ?? '').not.toContain('fica o valor do banco');
+    if (pendente) await repo.ligarCompra(pendente.id, id);
+    expect(await lancamentos()).toEqual([['Bistrô', 11000]]);
+  });
+
   it('um dia ou dois ao lado, pergunta: pode ser a compra igual de outro dia', async () => {
     const id = await repo.criarLancamento(manual({ data: '2026-12-18' }));
     await receber([compra()]);
-    expect(await novas()).toMatchObject([{ duvida: 'Pode ser uma que você já lançou. Se for, toque em É esta.', parecidos: [{ id }] }]);
+    expect(await novas()).toMatchObject([{ duvida: 'Você já lançou esta? Padaria, R$\u00a012,50 em 18/12, Cartão.', resposta: 'sim-ou-nao', parecidos: [{ id }] }]);
   });
 
   it('lançar o café de hoje não some com o de ontem, que ainda esperava', async () => {
@@ -172,7 +192,7 @@ describe('não duplica o que já foi lançado', () => {
     await receber(lidas);
     await repo.deixarDeFora((await novas())[0]!.id);
     await receber(lidas);
-    expect(await novas()).toMatchObject([{ duvida: 'Pode ser uma que você já lançou. Se for, toque em É esta.' }]);
+    expect(await novas()).toMatchObject([{ duvida: 'Você já lançou esta? Padaria, R$\u00a012,50 em 20/12, Cartão.' }]);
   });
 
   it('entre os parecidos, o de valor igual vem primeiro, mesmo mais longe', async () => {
@@ -231,7 +251,7 @@ describe('não duplica o que já foi lançado', () => {
     const [a, b] = [await repo.criarLancamento(manual({ descricao: 'Café', data: '2026-12-20' })), await repo.criarLancamento(manual({ descricao: 'Lanche', data: '2026-12-20' }))];
     await receber([compra({ id: 'x', descricao: 'BISTRO' })]);
     const [duvida] = await novas();
-    expect(duvida).toMatchObject({ duvida: 'Pode ser uma que você já lançou. Se for, toque em É esta.' });
+    expect(duvida).toMatchObject({ duvida: 'É uma destas?', resposta: 'qual' });
     expect(duvida!.parecidos.map((l) => l.id).sort()).toEqual([a, b]);
     await repo.ligarCompra(duvida!.id, b);
     expect(await novas()).toEqual([]);
@@ -458,7 +478,7 @@ describe('ler de novo não traz de volta o que já foi tratado', () => {
       await receber(lidas);
       const [duvida, ...resto] = await novas();
       expect(resto).toEqual([]);
-      expect(duvida!.duvida).toBe(lancou ? 'Pode ser uma que você já lançou, com o valor final.' : 'Parece a mesma que você deixou de fora por R$ 71,76. Se for, deixe de fora.'.replace('R$ ', 'R$\u00a0'));
+      expect(duvida!.duvida).toBe(lancou ? 'Você já lançou esta? Bistro, R$\u00a071,76 em 20/12, Cartão. Se for, fica o valor do banco.' : 'Parece a mesma que você deixou de fora por R$\u00a071,76. Se for, deixe de fora.');
       expect(duvida!.parecidos).toHaveLength(lancou ? 1 : 0);
     }
     if (!lancou) return;
@@ -618,7 +638,7 @@ describe('a tela aberta enquanto o banco muda', () => {
     await receber([compra({ id: 'a', descricao: 'UM' }), compra({ id: 'b', descricao: 'DOIS' })]);
     const naTela = await novas();
     await receber([compra({ id: 'a', descricao: 'UM', valor: 1300 }), compra({ id: 'c', descricao: 'TRES', data: '2026-12-22', valor: 9000 })]);
-    await repo.lancarNovas(naTela.map(({ id, dados }) => ({ id, dados })));
+    expect(await repo.lancarNovas(naTela.map(({ id, dados }) => ({ id, dados })))).toBe(0);
     expect(await lancamentos()).toEqual([]);
     expect((await novas()).map((c) => c.valor).sort()).toEqual([1300, 9000]);
   });
@@ -666,7 +686,7 @@ describe('o que entra', () => {
     await receber([compra({ descricao: 'PAG BOLETO', valor: 90000, data: '2026-12-21' }), compra({ descricao: 'PIX ENVIADO ANA' })], 'conta-2');
     const compras = await comprasParaLancar(repo);
     expect(compras.find((c) => c.motivo === 'fatura')).toMatchObject({ situacao: 'fora' });
-    expect(compras.find((c) => c.descricao === 'PAG BOLETO')!.duvida).toMatch(/^Tem o mesmo valor de um pagamento da fatura/);
+    expect(compras.find((c) => c.descricao === 'PAG BOLETO')!.duvida).toMatch(/^Mesmo valor de um pagamento da fatura/);
     expect(compras.find((c) => c.descricao === 'PIX ENVIADO ANA')!.duvida).toBeNull();
   });
 

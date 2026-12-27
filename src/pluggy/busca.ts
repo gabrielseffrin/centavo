@@ -46,7 +46,7 @@ export async function ultimaBusca(repo: Repositorio): Promise<{ em: number | nul
   const [ultima, ligadas, chaves] = await Promise.all([guardada(repo), repo.contasLigadas(), repo.chavesDaPluggy()]);
   const em = ultima?.em ?? null;
   // O backup leva as contas, mas não as chaves.
-  if (ligadas.length > 0 && !chaves) return { em, problemas: ['Faltam as chaves da Pluggy neste aparelho, e as compras não chegam. Coloque de novo em Ajustes, Conexão com o banco.'] };
+  if (ligadas.length > 0 && !chaves) return { em, problemas: ['Faltam as chaves da Pluggy, e as compras não chegam. Toque para colocar.'] };
   const dasCompras = ultima?.problemas.filter((p) => p.de !== 'investimentos' && !p.semConta) ?? [];
   return { em, problemas: [...new Set(dasCompras.map((p) => p.texto))] };
 }
