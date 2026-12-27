@@ -1,12 +1,13 @@
 import { shareAsync } from 'expo-sharing';
 import { useState } from 'react';
 import { View } from 'react-native';
+import { backupGerado } from '@/dados/backupFeito';
 import { hoje } from '@/dominio/datas';
 import { problemaDaSenha } from '@/dominio/senha';
 import { gerarBackup } from '@/seguranca/backup';
 import { useRepositorio } from '@/seguranca/Sessao';
 import { mensagemDe } from '@/ui/avisos';
-import { Botao, CampoDeSenha, Tela, Texto } from '@/ui/basico';
+import { Botao, CampoDeSenha, CampoDeSenhaNova, Tela, Texto } from '@/ui/basico';
 import { espaco } from '@/ui/tema';
 
 export default function FazerBackup() {
@@ -23,8 +24,8 @@ export default function FazerBackup() {
     setOcupado(true);
     try {
       const arquivo = await gerarBackup(repo, senha);
-      await repo.guardarPreferencia('ultimo-backup', hoje());
-      // Compartilhar tira o app da tela, e ele tranca; o arquivo já está pronto.
+      // Compartilhar tira o app da tela, e ele tranca. A pergunta fica para a volta, no Resumo.
+      await backupGerado(repo, hoje());
       await shareAsync(arquivo.uri, { mimeType: 'application/octet-stream', dialogTitle: 'Guardar backup do Centavo' });
     } catch (e) {
       setErro(mensagemDe(e));
@@ -33,14 +34,13 @@ export default function FazerBackup() {
   }
 
   return (
-    <Tela>
-      <Texto>O backup é um arquivo cifrado. Guarde fora deste celular, por exemplo no Google Drive ou no computador.</Texto>
+    <Tela rodape={<Botao titulo="Gerar e guardar" aoTocar={fazer} ocupado={ocupado} desativado={senha === ''} />}>
+      <Texto>Arquivo cifrado. Guarde fora deste celular, no Google Drive ou no computador.</Texto>
       <View style={{ gap: espaco.m }}>
-        <CampoDeSenha rotulo="Senha do backup" value={senha} onChangeText={setSenha} />
+        <CampoDeSenhaNova rotulo="Senha do backup" placeholder="Uma frase longa" value={senha} onChangeText={setSenha} />
         <CampoDeSenha rotulo="Repita a senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} />
-        <Texto tipo="nota" cor="suave">Use uma frase longa: quem conseguir o arquivo pode testar senhas à vontade. Sem ela, o backup não abre.</Texto>
+        <Texto>Use uma frase longa: quem pegar o arquivo pode testar senhas sem limite. Sem ela, o backup não abre.</Texto>
       </View>
-      <Botao titulo="Gerar e guardar" aoTocar={fazer} ocupado={ocupado} desativado={senha === ''} />
     </Tela>
   );
 }

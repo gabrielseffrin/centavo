@@ -8,17 +8,24 @@ import { competenciaDoDia, diaCompleto, diaCurto, diaDeDate, diaPorExtenso, hoje
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { somarDias } from '@/dominio/periodo';
 import type { PosicaoDoBanco } from '@/dominio/posicoes';
+import { comMaiuscula } from '@/dominio/texto';
 import { abrirSessao, Pluggy, type ContaNoBanco, type SituacaoDaConexao } from '@/pluggy/api';
 import { buscarCompras, DOS_INVESTIMENTOS, SITUACOES } from '@/pluggy/busca';
 import { MODO_DE_TESTE } from '@/seguranca/modoDeTeste';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, escolherEntre, mensagemDe } from '@/ui/avisos';
-import { Botao, BotaoDeIcone, Campo, CampoDeSenha, Cartela, Escolha, Icone, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, BotaoDeIcone, Campo, CampoDeSenha, Cartela, Escolha, Icone, Linha, LinhaDeAdicionar, Secao, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
-import { comMaiuscula } from '@/ui/investimentos';
 import { espaco } from '@/ui/tema';
 
 const SITE = 'https://passport.pluggy.ai/acesso-api';
+/** Fechar a janela do site perde a Client Secret, e copiar cada código tranca o app. */
+const PASSOS = [
+  'No site, copie o Client ID sem fechar a janela, e cole aqui.',
+  'Volte ao site pelos aplicativos recentes.',
+  'Copie a Client Secret. Ela só aparece uma vez.',
+];
+const DIAS_DA_CLIENT_SECRET = 180;
 const CODIGO = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const conferir = (codigo: string) =>
   (codigo.trim() === '' || CODIGO.test(codigo.trim()) ? null : 'O código tem 36 caracteres. Confira se falta ou sobra algo.');
@@ -37,7 +44,7 @@ export default function ConexaoComOBanco() {
   if (!carregado) return null;
   const { desde, clientId, conexoes, ligadas, meios, posicoes } = carregado;
   if (!desde || trocando) return <PedirChaves atual={clientId} sobraram={!desde && conexoes.length > 0} aoGuardar={() => setTrocando(false)} />;
-  return <Conectado desde={diaCompleto(desde)} conexoes={conexoes} ligadas={ligadas} meios={meios} posicoes={posicoes} aoTrocar={() => setTrocando(true)} />;
+  return <Conectado desde={desde} conexoes={conexoes} ligadas={ligadas} meios={meios} posicoes={posicoes} aoTrocar={() => setTrocando(true)} />;
 }
 
 /**
@@ -63,11 +70,11 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
     try {
       await abrirSessao(chaves);
       await repo.guardarChavesDaPluggy(chaves);
-      // Sem esperar: o que falhar aparece nas compras do banco.
+      // Sem esperar: o que falhar aparece em Para conferir.
       buscarCompras(repo, true).catch(() => {});
       rascunhoDaPluggy.descartar();
       aoGuardar();
-      avisar('Chaves guardadas', 'A Client Secret pode continuar no que você copiou por último. Abra a área de transferência do teclado e apague.');
+      avisar('Chaves guardadas', 'A Client Secret ainda está na área de transferência do teclado. Apague de lá.');
     } catch (e) {
       setErro(mensagemDe(e));
       setOcupado(false);
@@ -84,22 +91,20 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
       {!atual ? (
         <>
           <Texto>
-            A Pluggy lê seus bancos pelo Open Finance, e o Centavo mostra as compras novas para você conferir e o que você tem investido.
-            Nada entra nos lançamentos sozinho. É opcional: sem ela, o app funciona inteiro.
+            A Pluggy lê seus bancos, e o Centavo traz as compras e os investimentos para você conferir. Nada é lançado sozinho. É opcional.
           </Texto>
           <Secao titulo="Antes de ligar">
-            <Texto tipo="nota" cor="suave">Seus dados do banco passam pelos servidores da Pluggy. O Centavo só lê, e nunca pede a senha do banco.</Texto>
+            <Texto tipo="nota" cor="suave">Seus dados passam pelos servidores da Pluggy. O Centavo só lê e nunca pede a senha do banco.</Texto>
             <Texto tipo="nota" cor="suave">
-              A Pluggy recomenda não guardar a Client Secret em um celular, porque ela abre todos os bancos que você marcar em Acesso
-              via API. Aqui ela fica cifrada com os seus lançamentos, só vai para a própria Pluggy e não entra no backup.
+              A Pluggy recomenda não guardar a Client Secret no celular: ela abre todos os bancos marcados em Acesso via API. Aqui ela fica
+              cifrada, só vai para a Pluggy e não entra no backup.
             </Texto>
-            <Texto tipo="nota" cor="suave">Se perder o celular, gere outra Client Secret no site da Pluggy, sem manter a anterior.</Texto>
+            <Texto tipo="nota" cor="suave">Perdeu o celular? Gere outra no site e não mantenha a anterior.</Texto>
           </Secao>
         </>
       ) : null}
       <Secao titulo="Suas chaves">
-        <Texto tipo="nota" cor="suave">A Client Secret só aparece uma vez. No site, copie primeiro o Client ID e cole aqui. Depois volte ao navegador pelos aplicativos
-          recentes, sem fechar a janela das credenciais, e copie a Client Secret.</Texto>
+        {PASSOS.map((passo, i) => <Texto key={passo} tipo="nota" cor="suave">{`${i + 1}. ${passo}`}</Texto>)}
         <Botao titulo="Abrir o site da Pluggy" tipo="vazado" aoTocar={() => void Linking.openURL(SITE)} />
         <Campo rotulo="Client ID" value={clientId} onChangeText={mudarClientId} autoCapitalize="none" autoCorrect={false} autoComplete="off"
           importantForAutofill="no" erro={conferir(clientId)} />
@@ -114,22 +119,25 @@ function Desligar() {
   const repo = useRepositorio();
   async function desligar() {
     if (await confirmar('Desligar a conexão?',
-      'As chaves, os bancos, os investimentos que eles mostravam e as compras que faltam conferir saem deste aparelho. O que já foi lançado e o que você cadastrou à mão ficam. No site da Pluggy, o acesso continua até você desligar lá.', 'Desligar')) {
+      'Saem as chaves, os bancos, os investimentos deles e o que falta conferir. Seus lançamentos e cadastros ficam. No site da Pluggy, o acesso continua.', 'Desligar')) {
       await gravar(() => repo.desligarPluggy());
     }
   }
-  return <Linha icone="trash-outline" titulo="Desligar a conexão" detalhe="Apaga as chaves e os bancos deste aparelho." aoTocar={desligar} />;
+  return <Linha icone="trash-outline" titulo="Desligar a conexão" aoTocar={desligar} />;
 }
 
 function Conectado({ desde, conexoes, ligadas, meios, posicoes, aoTrocar }: {
-  desde: string; conexoes: Conexao[]; ligadas: ContaLigada[]; meios: Meio[]; posicoes: PosicaoDoBanco[]; aoTrocar: () => void;
+  desde: Dia; conexoes: Conexao[]; ligadas: ContaLigada[]; meios: Meio[]; posicoes: PosicaoDoBanco[]; aoTrocar: () => void;
 }) {
   const repo = useRepositorio();
   const pluggy = useMemo(() => new Pluggy(() => repo.chavesDaPluggy()), [repo]);
   const [{ itemId = '', nome = '' }, setNovo] = useState(rascunhoDaPluggy.ler() ?? {});
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // Ir ao site copiar o código tranca o app: na volta, quem já tinha digitado algo reencontra o formulário aberto.
+  const [adicionando, setAdicionando] = useState(itemId !== '' || nome !== '');
   const codigo = itemId.trim().toLowerCase();
+  const limite = somarDias(desde, DIAS_DA_CLIENT_SECRET);
 
   function mudar(novo: { itemId?: string; nome?: string }) {
     setNovo(novo);
@@ -155,6 +163,7 @@ function Conectado({ desde, conexoes, ligadas, meios, posicoes, aoTrocar }: {
         // Sem esperar: o que falhar aparece na aba Investimentos.
         buscarCompras(repo, true).catch(() => {});
         mudar({});
+        setAdicionando(false);
       }
     } catch (e) {
       setErro(mensagemDe(e));
@@ -164,25 +173,26 @@ function Conectado({ desde, conexoes, ligadas, meios, posicoes, aoTrocar }: {
 
   return (
     <Tela>
-      {ligadas.length > 0 ? <Botao titulo="Ver as compras do banco" aoTocar={() => router.push('/banco')} />
+      {ligadas.length > 0 ? <Botao titulo="Ver o que veio do banco" aoTocar={() => router.push('/banco')} />
         : conexoes.length > 0 ? <Texto>Toque em cada conta e escolha onde ela entra no Centavo.</Texto> : null}
       {conexoes.map((conexao) => (
         <Banco key={conexao.id} conexao={conexao} pluggy={pluggy} ligadas={ligadas} meios={meios} posicoes={posicoes.filter((p) => p.conexaoId === conexao.id)} />
       ))}
-      <Secao titulo="Adicionar um banco">
-        <Texto tipo="nota" cor="suave">No site, em Acesso via API, marque o banco e copie o código da conexão (item ID).</Texto>
-        <Campo rotulo="Nome do banco" value={nome} onChangeText={(texto) => mudar({ itemId, nome: texto })} maxLength={40} editable={!ocupado} />
-        <Campo rotulo="Código da conexão" value={itemId} onChangeText={(texto) => mudar({ itemId: texto, nome })} autoCapitalize="none"
-          autoCorrect={false} autoComplete="off" importantForAutofill="no" editable={!ocupado} erro={erro ?? conferir(itemId)} />
-        <Botao titulo="Adicionar" tipo="vazado" aoTocar={adicionar} ocupado={ocupado} desativado={!CODIGO.test(codigo) || nome.trim() === ''} />
-      </Secao>
+      {adicionando || conexoes.length === 0 ? (
+        <Secao titulo={conexoes.length === 0 ? 'Adicionar um banco' : 'Adicionar outro banco'}>
+          <Texto tipo="nota" cor="suave">No site, em Acesso via API, marque o banco e copie o código da conexão (item ID).</Texto>
+          <Campo rotulo="Nome do banco" value={nome} onChangeText={(texto) => mudar({ itemId, nome: texto })} maxLength={40} editable={!ocupado} />
+          <Campo rotulo="Código da conexão" value={itemId} onChangeText={(texto) => mudar({ itemId: texto, nome })} autoCapitalize="none"
+            autoCorrect={false} autoComplete="off" importantForAutofill="no" editable={!ocupado} erro={erro ?? conferir(itemId)} />
+          <Botao titulo="Adicionar" tipo="vazado" aoTocar={adicionar} ocupado={ocupado} desativado={!CODIGO.test(codigo) || nome.trim() === ''} />
+        </Secao>
+      ) : <Cartela><LinhaDeAdicionar titulo="Adicionar outro banco" aoTocar={() => setAdicionando(true)} /></Cartela>}
       <Secao titulo="Acesso">
         <Cartela>
           <Linha icone="key-outline" titulo="Trocar as chaves" aoTocar={aoTrocar} direita={<Icone nome="chevron-forward" />}
-            detalhe={`Guardadas em ${desde}.`} />
+            detalhe={limite < hoje() ? 'Já venceram. Gere outra Client Secret no site' : `Vencem até ${diaCompleto(limite)}`} />
           <Desligar />
         </Cartela>
-        <Texto tipo="nota" cor="suave">A Client Secret vence 180 dias depois de gerada no site.</Texto>
       </Secao>
     </Tela>
   );
@@ -212,7 +222,7 @@ function Banco({ conexao, pluggy, ligadas, meios, posicoes }: {
 
   async function remover() {
     if (await confirmar(`Tirar ${conexao.instituicao}?`,
-      'O banco sai só do Centavo, e os investimentos que ele mostrava saem da aba. O que você cadastrou à mão fica. No site da Pluggy, a autorização continua.', 'Tirar')) {
+      'Saem os investimentos dele e o que falta conferir. Seus lançamentos e cadastros ficam. No site da Pluggy, o acesso continua.', 'Tirar')) {
       await repo.removerConexao(conexao.id);
     }
   }
@@ -242,9 +252,12 @@ function Banco({ conexao, pluggy, ligadas, meios, posicoes }: {
               <Texto tipo="nota" cor="suave">
                 {[
                   dia(lido.banco.atualizadaEm) && `Dados de ${dia(lido.banco.atualizadaEm)}`,
-                  dia(lido.banco.autorizadaAte) && `acesso pela Pluggy até ${dia(lido.banco.autorizadaAte)}`,
+                  dia(lido.banco.autorizadaAte) && `acesso até ${dia(lido.banco.autorizadaAte)}`,
                 ].filter(Boolean).join(', ')}
               </Texto>
+              {lido.banco.situacao === 'autorizar' ? (
+                <Texto tipo="nota" cor="suave">Se o código mudar, coloque em Adicionar outro banco, com o mesmo nome.</Texto>
+              ) : null}
             </View>
             {lido.contas.map((conta) => (
               <Conta key={conta.id} conta={conta} conexaoId={conexao.id} ligadas={ligadas} meios={meios} daMesmaConexao={lido.contas.map((c) => c.id)} />
@@ -256,7 +269,7 @@ function Banco({ conexao, pluggy, ligadas, meios, posicoes }: {
             {lido.contas.length === 0 ? <Linha titulo="Nenhuma conta liberada" /> : null}
             {conexao.investimentosLidosEm || aviso || posicoes.length > 0 ? (
               <Linha icone="trending-up-outline" titulo="Investimentos" direita={<Icone nome="chevron-forward" />} aoTocar={() => router.dismissTo('/investimentos')}
-                detalhe={posicoes.length > 0 ? `${posicoes.length} na aba Investimentos, com valores de ${diaCurto(posicoes.map((p) => p.dia).sort().at(-1)!)}`
+                detalhe={posicoes.length > 0 ? `${posicoes.length}, com valores de ${diaCurto(posicoes.map((p) => p.dia).sort().at(-1)!)}`
                   : semInvestimentos} />
             ) : null}
           </>
@@ -286,7 +299,7 @@ function Conta({ conta, conexaoId, ligadas, meios, daMesmaConexao }: {
   const ligada = ligadas.find((l) => l.contaId === conta.id);
   const servem = meios.filter((m) => m.tipo === (conta.tipo === 'credito' ? 'credito' : 'conta'));
   const meio = meios.find((m) => m.id === ligada?.meioId);
-  const nome = `${TIPOS[conta.tipo].nome}${conta.final ? `, final ${conta.final}` : ''}`;
+  const nome = conta.final ? `Final ${conta.final}` : TIPOS[conta.tipo].nome;
 
   async function escolher(meioId: number) {
     const novo = servem.find((m) => m.id === meioId);
@@ -303,21 +316,23 @@ function Conta({ conta, conexaoId, ligadas, meios, daMesmaConexao }: {
 
   return (
     <>
-      <Linha icone={TIPOS[conta.tipo].icone} titulo={conta.nome} detalhe={`${nome}. ${ligada && meio ? `Entra em ${meio.nome}` : 'Não entra no Centavo'}`}
-        aoTocar={() => setAberta(!aberta)} direita={<Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />} />
+      <Linha icone={TIPOS[conta.tipo].icone} titulo={conta.nome} detalhe={`${nome}, ${ligada && meio ? `entra em ${meio.nome}` : 'não entra no Centavo'}`}
+        aoTocar={() => setAberta(!aberta)} aberta={aberta} />
       {aberta && servem.length === 0 ? (
         <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
-          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'Cadastre este cartão no Centavo para as compras terem onde entrar.' : 'Cadastre esta conta no Centavo para os gastos terem onde entrar.'}</Texto>
-          <Botao titulo="Cadastrar" tipo="vazado" aoTocar={() => router.push('/meio/editar')} />
+          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'Este cartão ainda não está no Centavo.' : 'Esta conta ainda não está no Centavo.'}</Texto>
+          <Botao titulo={conta.tipo === 'credito' ? 'Adicionar cartão' : 'Adicionar conta'} tipo="vazado"
+            aoTocar={() => router.push({ pathname: '/meio/editar', params: { tipo: conta.tipo === 'credito' ? 'credito' : 'conta', nome: conta.nome.slice(0, 40) } })} />
         </View>
       ) : null}
       {aberta && servem.length > 0 ? (
         <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
-          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'As compras deste cartão entram em:' : 'O que sair desta conta entra em:'}</Texto>
+          <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'As compras deste cartão entram em:' : 'O que sair e entrar nesta conta vai para:'}</Texto>
           <Escolha valor={ligada?.meioId ?? 0} aoEscolher={(id) => void escolher(id)}
             opcoes={[...servem.map((m) => ({ valor: m.id, rotulo: m.nome })), { valor: 0, rotulo: 'Não trazer' }]} />
           {ligada ? (
-            <Linha icone="calendar-outline" titulo={`Desde ${diaPorExtenso(ligada.desde).toLowerCase()}`} detalhe={conta.tipo === 'credito' ? 'Antes disso, só as parceladas' : 'O que veio antes não aparece'}
+            <Linha icone="calendar-outline" titulo={`Desde ${diaPorExtenso(ligada.desde).toLowerCase()}`} detalhe={conta.tipo === 'credito' ? 'Antes disso, só as parceladas'
+              : ligada.entradasDesde && ligada.entradasDesde > ligada.desde ? `O que entrou, só desde ${diaCurto(ligada.entradasDesde)}` : 'O que veio antes não aparece'}
               aoTocar={() => escolherDia(ligada.desde, (desde) => void gravar(() => repo.ligarConta({ ...ligada, desde })), { de: somarDias(hoje(), -365), ate: hoje() })} />
           ) : null}
         </View>

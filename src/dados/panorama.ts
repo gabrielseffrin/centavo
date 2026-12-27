@@ -4,6 +4,7 @@ import { datasDaFatura, faturaDaCompra, situacaoDaFatura, type SituacaoDaFatura 
 import { acompanhar, type Posicao } from '@/dominio/investimento';
 import { diaDoPagamento, periodoDoDia, periodoDoMes, somarDias, type Periodo, type RegraDePagamento } from '@/dominio/periodo';
 import { impostoDaPosicao, porQueFicaFora, rendimentoDaPosicao, valorDaPosicao, type MotivoDeFicarFora, type PosicaoDoBanco } from '@/dominio/posicoes';
+import { contasAPagar, previstoNaFatura, type ContasAPagar } from './contas';
 import {
   ehCartao, type Cartao, type DescontoEmFolha, type EntradaFixa, type EntradaRecebida, type FinalDoCartao, type Investimento,
   type MovimentoDoPeriodo, type ParteDaFatura, type Repositorio, type TotalDaCategoria,
@@ -15,6 +16,8 @@ export type Fatura = {
   total: Centavos;
   /** O que sobra do total sem a parte de quem mais usa o cartão. */
   meu: Centavos;
+  /** As contas fixas que ainda devem entrar nela. Zero depois que ela fecha. */
+  previsto: Centavos;
   situacao: SituacaoDaFatura;
   /** O dia do salário que paga esta fatura, quando há salário cadastrado. */
   salario: Dia | null;
@@ -28,10 +31,11 @@ export async function fatura(
     repo.parteDosOutros(cartao.id, competencia),
     repo.faturaEstaPaga(cartao, competencia),
   ]);
-  const { vencimento } = datasDaFatura(competencia, cartao.ciclo);
+  const { fechamento, vencimento } = datasDaFatura(competencia, cartao.ciclo);
+  const situacao = situacaoDaFatura(competencia, cartao.ciclo, hoje, paga);
   return {
-    cartao, competencia, total, meu: total - dosOutros,
-    situacao: situacaoDaFatura(competencia, cartao.ciclo, hoje, paga),
+    cartao, competencia, total, meu: total - dosOutros, situacao,
+    previsto: situacao === 'aberta' ? await previstoNaFatura(repo, cartao.id, competencia, fechamento, hoje) : 0,
     salario: regra && periodoDoDia(vencimento, regra).inicio,
   };
 }
@@ -128,12 +132,18 @@ export type Resumo = Omit<MovimentoDoPeriodo, 'entraAvulsa'> & {
   entra: Centavos;
   /** Foi para investimentos, menos o que voltou. Negativo quando voltou mais do que foi. */
   guardado: Centavos;
+  /** O que ainda vai sair do dinheiro deste período e já se sabe. */
+  aPagar: ContasAPagar;
+  /** O que sobra depois de pagar também as contas fixas que faltam. */
   sobra: Centavos;
   /** Compras que o salário deste período paga antes de cair na conta. */
   noConvenio: Centavos;
   /** Parte do que entra ainda não foi confirmada. */
   temPrevisao: boolean;
+  /** Só o que já foi lançado. */
   proximos: { mes: Competencia; total: Centavos }[];
+  /** Quanto as contas fixas somam por mês. */
+  fixasPorMes: Centavos;
 };
 
 const PERIODOS_A_FRENTE = 6;
@@ -160,8 +170,8 @@ export async function resumo(repo: Repositorio, mes: Competencia | null, hoje: D
   const entradas = todas.filter(caiNaConta);
   const regra = regraDoCiclo(entradas);
   const periodo = mes ? periodoDoMes(mes, regra) : periodoDoDia(hoje, regra);
-  const [movimento, guardado, saidas] = await Promise.all([
-    repo.movimentoDoPeriodo(periodo), repo.guardadoNoPeriodo(periodo), repo.saidasDesde(periodo.fim),
+  const [movimento, guardado, saidas, aPagar, contas] = await Promise.all([
+    repo.movimentoDoPeriodo(periodo), repo.guardadoNoPeriodo(periodo), repo.saidasDesde(periodo.fim), contasAPagar(repo, periodo, hoje), repo.contasFixas(),
   ]);
 
   const emFolha = descontos.flatMap((desconto) => {
@@ -185,8 +195,9 @@ export async function resumo(repo: Repositorio, mes: Competencia | null, hoje: D
     dosOutros: movimento.dosOutros,
     noConvenio: somar(agora),
     porCategoria: juntarCategorias([...movimento.porCategoria, ...agora]),
-    entra, guardado,
-    sobra: entra - movimento.sai - guardado,
+    entra, guardado, aPagar,
+    fixasPorMes: somarPor(contas.filter((c) => !c.encerradaEm), (c) => c.valor),
+    sobra: entra - movimento.sai - guardado - aPagar.total,
     temPrevisao: fixas.some((e) => e.lancamentoId === null),
     proximos: [...proximos].sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, PERIODOS_A_FRENTE).map(([m, total]) => ({ mes: m, total })),
   };

@@ -38,7 +38,7 @@ const compra = (t: Partial<Transacao> = {}): Transacao => {
   const data = t.data ?? '2026-12-20';
   return {
     id: `t${++codigo}`, tipo: 'gasto', descricao: 'PADARIA DO LARGO', valor: 1250, data, compradaEm: data, parcela: 1, parcelas: 1,
-    pendente: true, ramo: null, final: null, motivo: null, ...t,
+    pendente: true, ramo: null, final: null, operacao: null, documento: null, motivo: null, ...t,
   };
 };
 /** Como os bancos mandam: a primeira no dia da compra e as outras já com a data de cada fatura. */
@@ -136,10 +136,30 @@ describe('não duplica o que já foi lançado', () => {
     expect((await repo.comprasDoBanco()).map((c) => [c.situacao, c.lancadaDaqui])).toEqual([['lancada', false], ['lancada', false]]);
   });
 
+  it.each([['pendente', true], ['cobrada', false]])('com outro valor, a %s avisa que fica o do banco, e é o que acontece', async (_, pendente) => {
+    const id = await repo.criarLancamento(manual({ valor: 10000, descricao: 'Bistrô' }));
+    await receber([compra({ descricao: 'BISTRO LUA', valor: 11000, pendente, ramo: '5812' })]);
+    const [uma] = await novas();
+    expect(uma!.duvida).toBe('Você já lançou esta? Bistrô, R$\u00a0100,00 em 20/12, Cartão. Se for, fica o valor do banco.');
+    await repo.ligarCompra(uma!.id, id);
+    expect(await lancamentos()).toEqual([['Bistrô', 11000]]);
+  });
+
+  it('a pendente não muda o valor da que o banco já cobrou, e a pergunta não diz que muda', async () => {
+    const id = await repo.criarLancamento(manual({ valor: 10000, descricao: 'Bistrô' }));
+    await receber([compra({ id: 'c', descricao: 'BISTRO LUA', valor: 11000, pendente: false, ramo: '5812' })]);
+    await repo.ligarCompra((await novas())[0]!.id, id);
+    await receber([compra({ id: 'c', descricao: 'BISTRO LUA', valor: 11000, pendente: false, ramo: '5812' }), compra({ id: 'p', descricao: 'BISTRO LUA', valor: 10000, ramo: '5812' })]);
+    const [pendente] = await novas();
+    expect(pendente?.duvida ?? '').not.toContain('fica o valor do banco');
+    if (pendente) await repo.ligarCompra(pendente.id, id);
+    expect(await lancamentos()).toEqual([['Bistrô', 11000]]);
+  });
+
   it('um dia ou dois ao lado, pergunta: pode ser a compra igual de outro dia', async () => {
     const id = await repo.criarLancamento(manual({ data: '2026-12-18' }));
     await receber([compra()]);
-    expect(await novas()).toMatchObject([{ duvida: 'Pode ser uma que você já lançou. Se for, toque em É esta.', parecidos: [{ id }] }]);
+    expect(await novas()).toMatchObject([{ duvida: 'Você já lançou esta? Padaria, R$\u00a012,50 em 18/12, Cartão.', resposta: 'sim-ou-nao', parecidos: [{ id }] }]);
   });
 
   it('lançar o café de hoje não some com o de ontem, que ainda esperava', async () => {
@@ -172,7 +192,7 @@ describe('não duplica o que já foi lançado', () => {
     await receber(lidas);
     await repo.deixarDeFora((await novas())[0]!.id);
     await receber(lidas);
-    expect(await novas()).toMatchObject([{ duvida: 'Pode ser uma que você já lançou. Se for, toque em É esta.' }]);
+    expect(await novas()).toMatchObject([{ duvida: 'Você já lançou esta? Padaria, R$\u00a012,50 em 20/12, Cartão.' }]);
   });
 
   it('entre os parecidos, o de valor igual vem primeiro, mesmo mais longe', async () => {
@@ -231,7 +251,7 @@ describe('não duplica o que já foi lançado', () => {
     const [a, b] = [await repo.criarLancamento(manual({ descricao: 'Café', data: '2026-12-20' })), await repo.criarLancamento(manual({ descricao: 'Lanche', data: '2026-12-20' }))];
     await receber([compra({ id: 'x', descricao: 'BISTRO' })]);
     const [duvida] = await novas();
-    expect(duvida).toMatchObject({ duvida: 'Pode ser uma que você já lançou. Se for, toque em É esta.' });
+    expect(duvida).toMatchObject({ duvida: 'É uma destas?', resposta: 'qual' });
     expect(duvida!.parecidos.map((l) => l.id).sort()).toEqual([a, b]);
     await repo.ligarCompra(duvida!.id, b);
     expect(await novas()).toEqual([]);
@@ -458,7 +478,7 @@ describe('ler de novo não traz de volta o que já foi tratado', () => {
       await receber(lidas);
       const [duvida, ...resto] = await novas();
       expect(resto).toEqual([]);
-      expect(duvida!.duvida).toBe(lancou ? 'Pode ser uma que você já lançou, com o valor final.' : 'Parece a mesma que você deixou de fora por R$ 71,76. Se for, deixe de fora.'.replace('R$ ', 'R$\u00a0'));
+      expect(duvida!.duvida).toBe(lancou ? 'Você já lançou esta? Bistro, R$\u00a071,76 em 20/12, Cartão. Se for, fica o valor do banco.' : 'Parece a mesma que você deixou de fora por R$\u00a071,76. Se for, deixe de fora.');
       expect(duvida!.parecidos).toHaveLength(lancou ? 1 : 0);
     }
     if (!lancou) return;
@@ -597,7 +617,7 @@ describe('a tela aberta enquanto o banco muda', () => {
     await receber([compra()]);
     const [nova] = await novas();
     await repo.lancarCompra(nova!, nova!.dados);
-    await expect(repo.lancarCompra(nova!, nova!.dados)).rejects.toThrow('Esta compra mudou');
+    await expect(repo.lancarCompra(nova!, nova!.dados)).rejects.toThrow('O banco mudou este movimento');
     expect(await lancamentos()).toHaveLength(1);
     // Mas quem viu a que já existe pode criar outro, para desfazer uma ligação errada.
     await repo.lancarCompra({ ...nova!, lancamentoId: 1 }, nova!.dados);
@@ -609,7 +629,7 @@ describe('a tela aberta enquanto o banco muda', () => {
     await receber([compra({ id: 'a' }), ...tres]);
     const [avista, parcelada] = await novas();
     await receber([compra({ id: 'a', valor: 1400 }), { ...tres[0]!, valor: 10001 }, tres[1]!, tres[2]!]);
-    await expect(repo.lancarCompra(avista!, avista!.dados)).rejects.toThrow('Esta compra mudou');
+    await expect(repo.lancarCompra(avista!, avista!.dados)).rejects.toThrow('O banco mudou este movimento');
     await repo.lancarCompra(parcelada!, parcelada!.dados);
     expect((await novas()).map((c) => c.valor)).toEqual([1400]);
   });
@@ -618,7 +638,7 @@ describe('a tela aberta enquanto o banco muda', () => {
     await receber([compra({ id: 'a', descricao: 'UM' }), compra({ id: 'b', descricao: 'DOIS' })]);
     const naTela = await novas();
     await receber([compra({ id: 'a', descricao: 'UM', valor: 1300 }), compra({ id: 'c', descricao: 'TRES', data: '2026-12-22', valor: 9000 })]);
-    await repo.lancarNovas(naTela.map(({ id, dados }) => ({ id, dados })));
+    expect(await repo.lancarNovas(naTela.map(({ id, dados }) => ({ id, dados })))).toBe(0);
     expect(await lancamentos()).toEqual([]);
     expect((await novas()).map((c) => c.valor).sort()).toEqual([1300, 9000]);
   });
@@ -666,7 +686,7 @@ describe('o que entra', () => {
     await receber([compra({ descricao: 'PAG BOLETO', valor: 90000, data: '2026-12-21' }), compra({ descricao: 'PIX ENVIADO ANA' })], 'conta-2');
     const compras = await comprasParaLancar(repo);
     expect(compras.find((c) => c.motivo === 'fatura')).toMatchObject({ situacao: 'fora' });
-    expect(compras.find((c) => c.descricao === 'PAG BOLETO')!.duvida).toMatch(/^Tem o mesmo valor de um pagamento da fatura/);
+    expect(compras.find((c) => c.descricao === 'PAG BOLETO')!.duvida).toMatch(/^Mesmo valor de um pagamento da fatura/);
     expect(compras.find((c) => c.descricao === 'PIX ENVIADO ANA')!.duvida).toBeNull();
   });
 
@@ -683,6 +703,50 @@ describe('o que entra', () => {
     await receber([compra(), compra({ tipo: 'receita', descricao: 'BISTRO', valor: 250 })]);
     await lancarTodas();
     expect(await repo.totalDaFatura(cartao, '2027-01')).toBe(1000);
+  });
+
+  it('o estorno vai para a categoria das compras da mesma loja, e sem ela fica em Estorno', async () => {
+    await ligar();
+    const nomes = new Map((await repo.categorias()).map((c) => [c.id, c.nome]));
+    const devolvidas = async () => (await novas()).filter((c) => c.tipo === 'receita').map((c) => [c.descricao, nomes.get(c.dados.categoriaId ?? 0) ?? null]);
+    const devolvida = (descricao: string, ramo: string | null = null) => compra({ tipo: 'receita', descricao, valor: 250, ramo });
+    await repo.criarLancamento(manual({ descricao: 'Pão da manhã', categoriaId: 6 }));
+    const doDia = [compra(), devolvida('PADARIA DO LARGO', '5812'), devolvida('SUPERM BOA ESQUINA', '5411'), devolvida('LOJA SEM RAMO')];
+    await receber(doDia);
+    expect(await devolvidas()).toEqual([['PADARIA DO LARGO', 'Lazer'], ['SUPERM BOA ESQUINA', 'Mercado'], ['LOJA SEM RAMO', 'Estorno']]);
+  });
+
+  it('o estorno vai para a categoria da própria compra devolvida, mesmo em loja que vende de tudo', async () => {
+    await ligar();
+    const nomes = new Map((await repo.categorias()).map((c) => [c.nome, c.id]));
+    const doDia = [compra({ descricao: 'MERCADO DO MUNDO', valor: 80000, data: '2026-12-02' }), compra({ descricao: 'MERCADO DO MUNDO', valor: 3000, data: '2026-12-05' })];
+    await receber(doDia);
+    for (const c of (await novas()).reverse()) await repo.lancarCompra(c, { ...c.dados, categoriaId: nomes.get(c.valor === 80000 ? 'Casa' : 'Saúde')! });
+    const volta = async (valor: number) => {
+      const chegou = compra({ tipo: 'receita', descricao: 'MERCADO DO MUNDO', valor, data: '2026-12-12' });
+      await receber([...doDia, chegou]);
+      doDia.push(chegou);
+      return (await novas()).find((c) => c.valor === valor)!;
+    };
+    const inteira = await volta(80000);
+    expect(inteira.dados.categoriaId).toBe(nomes.get('Casa'));
+    expect((await volta(1111)).dados.categoriaId).toBe(nomes.get('Saúde'));
+
+    // O estorno antigo, de quando todos iam para "Estorno", não prende os próximos.
+    await repo.lancarCompra(inteira, { ...inteira.dados, categoriaId: nomes.get('Estorno')! });
+    expect((await volta(2222)).dados.categoriaId).toBe(nomes.get('Saúde'));
+  });
+
+  it('o estorno de uma conta fixa volta para a categoria dela, sem levar o nome', async () => {
+    await ligar();
+    const lazer = (await repo.categorias()).find((c) => c.nome === 'Lazer')!.id;
+    const contaId = await repo.criarContaFixa({ descricao: 'Filmes em casa', valor: 4000, dia: 5, meioId: cartao, categoriaId: lazer });
+    const cobrada = compra({ descricao: 'FILMES', valor: 4000, data: '2026-12-05' });
+    await receber([cobrada]);
+    const [chegou] = await novas();
+    await repo.lancarCompra(chegou!, { ...chegou!.dados, descricao: 'Filmes em casa', categoriaId: lazer, contaFixa: { contaId, mes: '2026-12' } });
+    await receber([cobrada, compra({ tipo: 'receita', descricao: 'FILMES', valor: 1500, data: '2026-12-15' })]);
+    expect((await novas()).map((c) => [c.dados.descricao, c.dados.categoriaId])).toEqual([['Filmes', lazer]]);
   });
 
   it('sem o valor em reais, o lançamento abre zerado e pede o valor', async () => {
@@ -785,9 +849,8 @@ describe('ler cada transação da Pluggy', () => {
     }
   });
 
-  it('na conta, só o que sai; e o que só mudou de lugar fica de fora', async () => {
+  it('na conta, o que sai; e o que só mudou de lugar fica de fora', async () => {
     expect(await ler({ amount: -12.5, description: 'Compra débito PADARIA' }, false)).toMatchObject({ tipo: 'gasto', valor: 1250, motivo: null });
-    expect(await ler({ amount: 5000, type: 'CREDIT', description: 'Salário' }, false)).toBeUndefined();
     const doBanco = ['Aplicação RDB', 'TRANSFERENCIA PARA POUPANCA', 'Dinheiro retirado', 'APL APLIC AUT MAIS', 'INT APLICACAO CDB', 'Dinheiro guardado no cofrinho', 'SAIDA APLICACAO COFRINHOS'];
     for (const description of doBanco) expect((await ler({ amount: -100, description }, false))!.motivo, description).toBe('guardado');
     const talvez = { 'PAGTO FATURA ENERGIA': 'talvez-fatura', 'DEBITO AUTOMATICO FATURA CLARO': 'talvez-fatura', 'Pix enviado LCA CONTABILIDADE': 'talvez-guardado', 'COMPRA DEBITO POUPANCA MATERIAIS': 'talvez-guardado', 'PAG BOLETO LCA CONTABILIDADE': 'talvez-guardado',
@@ -798,8 +861,8 @@ describe('ler cada transação da Pluggy', () => {
     for (const [t, motivo] of [
       [{ description: 'Pagamento de fatura FATURA PAGA' }, 'fatura'], [{ description: 'Débito automático fatura' }, 'fatura'],
       [{ description: 'Saída APLICACAO COFRINHOS' }, 'guardado'], [{ description: 'Dinheiro reservado', operationType: 'TRANSFERENCIA_SALDO_RESERVADO' }, 'guardado'],
-      [{ description: 'Pix enviado', paymentData: { payer: documento('111'), receiver: documento('1.1-1') } }, 'transferencia'],
-      [{ description: 'Pix enviado', paymentData: { payer: documento('111'), receiver: documento('222') } }, null],
+      [{ description: 'Pix enviado', paymentData: { payer: documento('52998224725'), receiver: documento('529.982.247-25') } }, 'transferencia'],
+      [{ description: 'Pix enviado', paymentData: { payer: documento('52998224725'), receiver: documento('012.345.678-90') } }, null],
       [{ description: 'Pix enviado', paymentData: { payer: documento(''), receiver: null } }, null],
       [{ description: 'Pagamento de boleto FATURA ENERGIA' }, null],
     ] as const) expect((await ler({ amount: -100, ...t }, false))!.motivo, t.description).toBe(motivo);

@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatarReais, type Centavos } from '@/dominio/dinheiro';
+import { TAMANHO_MINIMO_DA_SENHA } from '@/dominio/senha';
 import { ControleDoTeclado, TecladoDeValor, useCampoDeDinheiro, type CampoAtivo } from './TecladoDeValor';
 import { espaco, fontes, raio, useCores, type Cores } from './tema';
 
@@ -18,6 +19,8 @@ const TAMANHOS = {
   corpo: { fontSize: 16, lineHeight: 22, fontFamily: fontes.normal },
   forte: { fontSize: 16, lineHeight: 22, fontFamily: fontes.media },
   nota: { fontSize: 14, lineHeight: 19, fontFamily: fontes.normal },
+  /** O nome de um campo ou de um grupo de um formulário. */
+  rotulo: { fontSize: 14, lineHeight: 19, fontFamily: fontes.media },
 } as const;
 
 type PropsDeTexto = TextProps & { tipo?: keyof typeof TAMANHOS; cor?: keyof Cores };
@@ -105,8 +108,8 @@ export function Tela({ children, topo = false, rodape }: { children: ReactNode; 
   );
 }
 
-/** `junto` é a continuação do bloco de cima. */
-export type Bloco = { chave: string; junto?: boolean; montar: () => ReactNode };
+/** `junto` é a continuação do bloco de cima. `colado` é outro pedaço da mesma cartela. */
+export type Bloco = { chave: string; junto?: boolean | 'colado'; montar: () => ReactNode };
 
 /**
  * A Tela para o que pode ter centenas de linhas: monta só os blocos perto da vista, e o app continua respondendo aos toques.
@@ -120,16 +123,18 @@ export function TelaDeBlocos({ antes, blocos, depois, rodape }: { antes: ReactNo
       <FlatList data={blocos} keyExtractor={(b) => b.chave} initialNumToRender={6} maxToRenderPerBatch={4} windowSize={7}
         contentContainerStyle={{ padding: espaco.m, paddingBottom: rodape ? espaco.m : espaco.xg + margens.bottom }}
         ListHeaderComponent={<View style={{ gap: espaco.g }}>{antes}</View>}
-        renderItem={({ item }) => <View style={{ paddingTop: item.junto ? espaco.p : espaco.g }}>{item.montar()}</View>}
+        renderItem={({ item }) => <View style={{ paddingTop: item.junto === 'colado' ? 0 : item.junto ? espaco.p : espaco.g }}>{item.montar()}</View>}
         ListFooterComponent={<View style={{ gap: espaco.g, paddingTop: espaco.g }}>{depois}</View>} />
       {rodape ? <View style={{ padding: espaco.m, paddingBottom: espaco.m + margens.bottom }}>{rodape}</View> : null}
     </View>
   );
 }
 
-export function Secao({ titulo, acao, children }: { titulo?: string; acao?: ReactNode; children: ReactNode }) {
+/** `titulo` separa os blocos de uma lista. Em um formulário, `rotulo` tem o tamanho do nome dos campos. */
+export function Secao({ titulo, rotulo, acao, children }: { titulo?: string; rotulo?: string; acao?: ReactNode; children: ReactNode }) {
   return (
     <View style={{ gap: espaco.p }}>
+      {rotulo ? <Texto tipo="rotulo" cor="suave">{rotulo}</Texto> : null}
       {titulo ? (
         <View style={estilos.linhaEntre}>
           <Texto tipo="forte" cor="suave" style={{ flexShrink: 1 }}>{titulo}</Texto>
@@ -141,19 +146,26 @@ export function Secao({ titulo, acao, children }: { titulo?: string; acao?: Reac
   );
 }
 
-export function Cartela({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+/** `emenda`: a cartela é só um pedaço de outra, e continua para cima ou para baixo. */
+export function Cartela({ children, style, emenda }: { children: ReactNode; style?: StyleProp<ViewStyle>; emenda?: { acima: boolean; abaixo: boolean } }) {
   const cores = useCores();
-  return <View style={[estilos.cartela, { backgroundColor: cores.superficie }, style]}>{children}</View>;
+  return <View style={[estilos.cartela, { backgroundColor: cores.superficie }, emenda?.acima && estilos.emendaAcima, emenda?.abaixo && estilos.emendaAbaixo, style]}>{children}</View>;
 }
 
 type PropsDeBotao = {
-  titulo: string; aoTocar: () => void; tipo?: 'cheio' | 'vazado' | 'perigo';
+  titulo: string; aoTocar: () => void;
+  /** `claro`: uma ação à vista, ao lado de outra mais usada. */
+  tipo?: 'cheio' | 'claro' | 'vazado' | 'perigo';
   ocupado?: boolean; desativado?: boolean;
+  /** Ao lado de uma linha, sem deixá-la mais alta. */
+  justo?: boolean;
+  /** Sem a cor de destaque, para não disputar com as respostas. */
+  discreto?: boolean;
 };
 
-export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false }: PropsDeBotao) {
+export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false, justo = false, discreto = false }: PropsDeBotao) {
   const cores = useCores();
-  const cor = tipo === 'cheio' ? cores.sobreAcento : tipo === 'perigo' ? cores.alerta : cores.acento;
+  const cor = discreto || (tipo === 'cheio' && desativado) ? cores.suave : tipo === 'cheio' ? cores.sobreAcento : tipo === 'perigo' ? cores.alerta : cores.acento;
   return (
     <Pressable
       accessibilityRole="button"
@@ -161,11 +173,13 @@ export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desati
       disabled={desativado || ocupado}
       onPress={aoTocar}
       style={({ pressed }) => [
-        estilos.botao,
-        tipo === 'cheio' && { backgroundColor: cores.acento },
-        { opacity: desativado ? 0.45 : pressed ? 0.75 : 1 },
+        estilos.botao, justo && estilos.botaoJusto,
+        // Desativado, o cheio continua legível: é nele que se lê o que falta preencher.
+        tipo === 'cheio' && { backgroundColor: desativado ? cores.linha : cores.acento },
+        tipo === 'claro' && { backgroundColor: cores.acentoFraco },
+        { opacity: desativado && tipo !== 'cheio' ? 0.45 : pressed ? 0.75 : 1 },
       ]}>
-      {ocupado ? <ActivityIndicator color={cor} /> : <Text style={[TAMANHOS.forte, { color: cor }]}>{titulo}</Text>}
+      {ocupado ? <ActivityIndicator color={cor} /> : <Text numberOfLines={2} style={[TAMANHOS.forte, { color: cor, textAlign: 'center' }]}>{titulo}</Text>}
     </Pressable>
   );
 }
@@ -186,20 +200,28 @@ export function BotaoDeIcone({ nome, rotulo, aoTocar, desativado = false, cheio 
   );
 }
 
-export function Campo({ rotulo, erro, ...resto }: TextInputProps & { rotulo: string; erro?: string | null }) {
+/** `semRotulo`: o texto dentro do campo já basta, e o leitor de tela continua dizendo o nome. */
+export function Campo({ rotulo, erro, semRotulo = false, direita, ...resto }: TextInputProps & {
+  rotulo: string; erro?: string | null; semRotulo?: boolean;
+  /** Um botão dentro do campo, no fim dele. */
+  direita?: ReactNode;
+}) {
   const cores = useCores();
   return (
     <View style={{ gap: 6 }}>
-      <Texto tipo="nota" cor="suave">{rotulo}</Texto>
-      <TextInput
-        accessibilityLabel={rotulo}
-        placeholderTextColor={cores.suave}
-        {...resto}
-        style={[
-          TAMANHOS.corpo, estilos.campo,
-          { color: cores.tinta, backgroundColor: cores.superficie, borderColor: erro ? cores.alerta : cores.linha },
-        ]}
-      />
+      {semRotulo ? null : <Texto tipo="rotulo" cor="suave">{rotulo}</Texto>}
+      <View style={{ justifyContent: 'center' }}>
+        <TextInput
+          accessibilityLabel={rotulo}
+          placeholderTextColor={cores.suave}
+          {...resto}
+          style={[
+            TAMANHOS.corpo, estilos.campo, direita ? { paddingRight: 50 } : null,
+            { color: cores.tinta, backgroundColor: cores.superficie, borderColor: erro ? cores.alerta : cores.borda },
+          ]}
+        />
+        {direita ? <View style={{ position: 'absolute', right: 3 }}>{direita}</View> : null}
+      </View>
       {erro ? <Texto tipo="nota" cor="alerta" accessibilityLiveRegion="polite">{erro}</Texto> : null}
     </View>
   );
@@ -224,9 +246,9 @@ export function CampoDeReais({ rotulo, valor, aoMudar }: PropsDeDinheiro & { rot
   const { visao, ativo, abrir } = useCampoDeDinheiro(valor, aoMudar);
   return (
     <View style={{ gap: 6 }}>
-      <Texto tipo="nota" cor="suave">{rotulo}</Texto>
+      <Texto tipo="rotulo" cor="suave">{rotulo}</Texto>
       <Pressable ref={visao} {...acessoAoValor(rotulo, valor, ativo)} onPress={abrir}
-        style={[estilos.campo, estilos.campoDeReais, { backgroundColor: cores.superficie, borderColor: ativo ? cores.acento : cores.linha }]}>
+        style={[estilos.campo, estilos.campoDeReais, { backgroundColor: cores.superficie, borderColor: ativo ? cores.acento : cores.borda }]}>
         <Texto cor={valor === 0 ? 'suave' : 'tinta'}>{formatarReais(valor)}</Texto>
         <Cursor visivel={ativo} altura={20} />
       </Pressable>
@@ -247,20 +269,37 @@ export const CampoDeSenha = (props: ComponentProps<typeof Campo>) => (
   <Campo secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" {...props} />
 );
 
+/** Onde se cria uma senha: diz a regra antes do erro, e deixa ver o que foi digitado. Para entrar, não: o app se abre na rua. */
+export function CampoDeSenhaNova(props: ComponentProps<typeof Campo>) {
+  const [aVista, setAVista] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <CampoDeSenha placeholder={`${TAMANHO_MINIMO_DA_SENHA} caracteres ou mais`} {...props}
+        direita={<BotaoDeIcone nome={aVista ? 'eye-off-outline' : 'eye-outline'} rotulo={aVista ? 'Esconder a senha' : 'Mostrar a senha'} aoTocar={() => setAVista(!aVista)} />} />
+      {/* Embaixo, e não no campo: sem a marca de senha, o teclado poderia aprender o que se digita e sugerir depois em outro app. */}
+      {aVista && props.value ? <Texto accessibilityLabel={`Senha digitada: ${props.value}`}>{props.value}</Texto> : null}
+    </View>
+  );
+}
+
 type Opcao<T> = { valor: T; rotulo: string; icone?: string };
 
-/** Escolha única em pílulas que quebram de linha. */
-export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher }: {
-  opcoes: Opcao<T>[]; valor: T | null; aoEscolher: (valor: T) => void;
+const PAUSA_AO_ABRIR_MS = 400;
+
+/** Escolha única em pílulas que quebram de linha. `aoAbrir` põe no fim a que mostra as outras. */
+export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher, aoAbrir }: {
+  opcoes: Opcao<T>[]; valor: T | null; aoEscolher: (valor: T) => void; aoAbrir?: () => void;
 }) {
   const cores = useCores();
+  // Ao abrir, outra opção cai no lugar da que foi tocada, e um toque duplo a escolheria.
+  const abriuEm = useRef(0);
   return (
     <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: espaco.p }}>
       {opcoes.map((o) => {
         const ativa = o.valor === valor;
         return (
-          <Pressable key={o.valor} accessibilityRole="radio" accessibilityState={{ checked: ativa }}
-            onPress={() => aoEscolher(o.valor)}
+          <Pressable key={o.valor} accessibilityRole="radio" accessibilityState={{ checked: ativa }} hitSlop={{ top: 4, bottom: 4 }}
+            onPress={() => { if (Date.now() - abriuEm.current > PAUSA_AO_ABRIR_MS) aoEscolher(o.valor); }}
             style={[estilos.pilula, {
               backgroundColor: ativa ? cores.acentoFraco : cores.superficie,
               borderColor: ativa ? cores.acento : cores.linha,
@@ -270,29 +309,61 @@ export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher }
           </Pressable>
         );
       })}
+      {aoAbrir ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Mais opções" onPress={() => { abriuEm.current = Date.now(); aoAbrir(); }}
+          style={({ pressed }) => [estilos.pilula, { backgroundColor: cores.superficie, borderColor: cores.linha, opacity: pressed ? 0.6 : 1 }]}>
+          <Texto tipo="nota">Mais</Texto>
+          <Icone nome="chevron-down" tamanho={18} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-export function Linha({ icone, titulo, detalhe, direita, aoTocar }: {
-  icone?: string; titulo: string; detalhe?: string; direita?: ReactNode; aoTocar?: () => void;
+/** `aberta`, na linha que mostra ou esconde o resto ali mesmo: põe a seta e conta o estado ao leitor de tela. */
+export function Linha({ icone, titulo, linhasDoTitulo = 2, detalhe, alerta = false, direita, aberta, aoTocar }: {
+  icone?: string; titulo: string; linhasDoTitulo?: number; detalhe?: ReactNode; alerta?: boolean; direita?: ReactNode; aberta?: boolean; aoTocar?: () => void;
 }) {
   const conteudo = (
     <>
       {icone ? <Icone nome={icone} /> : null}
       <View style={{ flex: 1 }}>
-        <Texto tipo="forte" numberOfLines={1}>{titulo}</Texto>
-        {detalhe ? <Texto tipo="nota" cor="suave" numberOfLines={3}>{detalhe}</Texto> : null}
+        <Texto tipo="forte" numberOfLines={linhasDoTitulo}>{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor={alerta ? 'alerta' : 'suave'}>{detalhe}</Texto> : null}
       </View>
       {direita}
+      {aberta === undefined ? null : <Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />}
     </>
   );
   // Um Pressable, mesmo desativado, esconderia do leitor de tela os botões que estão em `direita`.
   if (!aoTocar) return <View style={estilos.linha}>{conteudo}</View>;
   return (
-    <Pressable accessibilityRole="button" onPress={aoTocar}
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: aberta }} onPress={aoTocar}
       style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
       {conteudo}
+    </Pressable>
+  );
+}
+
+/** Um total que se abre ali mesmo. Com letra grande, o valor desce em vez de partir o título no meio da palavra. */
+export function LinhaQueAbre({ titulo, valor, detalhe, alerta = false, aberta, aoTocar }: {
+  titulo: string; valor: Centavos; detalhe?: string; alerta?: boolean; aberta: boolean; aoTocar?: () => void;
+}) {
+  const conteudo = (
+    <View style={{ flex: 1 }}>
+      <View style={estilos.tituloEValor}>
+        <Texto tipo="forte">{titulo}</Texto>
+        <Dinheiro tipo="forte" valor={valor} />
+      </View>
+      {detalhe ? <Texto tipo="nota" cor={alerta ? 'alerta' : 'suave'}>{detalhe}</Texto> : null}
+    </View>
+  );
+  if (!aoTocar) return <View style={estilos.linha}>{conteudo}</View>;
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: aberta }} onPress={aoTocar}
+      style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      {conteudo}
+      <Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />
     </Pressable>
   );
 }
@@ -302,6 +373,36 @@ export function Interruptor({ rotulo, ligado, aoMudar }: { rotulo: string; ligad
   return (
     <Switch accessibilityLabel={rotulo} value={ligado} onValueChange={aoMudar}
       trackColor={{ true: cores.acento, false: cores.linha }} thumbColor={ligado ? cores.sobreAcento : cores.suave} />
+  );
+}
+
+/** A última linha de uma cartela, para pôr mais um na lista. */
+export function LinhaDeAdicionar({ titulo, aoTocar }: { titulo: string; aoTocar: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={aoTocar} style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      <Icone nome="add" cor="acento" />
+      <Texto tipo="forte" cor="acento" style={{ flex: 1 }}>{titulo}</Texto>
+    </Pressable>
+  );
+}
+
+/** Tocar em qualquer ponto da linha liga e desliga. A chave só mostra como está. */
+export function LinhaDeLigar({ icone, titulo, detalhe, ligado, aoMudar }: {
+  icone?: string; titulo: string; detalhe?: string; ligado: boolean; aoMudar: (ligado: boolean) => void;
+}) {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: ligado }} onPress={() => aoMudar(!ligado)}
+      style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      {icone ? <Icone nome={icone} /> : null}
+      <View style={{ flex: 1 }}>
+        <Texto tipo="forte">{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor="suave">{detalhe}</Texto> : null}
+      </View>
+      {/* Sem isto, o leitor de tela anunciaria a mesma escolha duas vezes. */}
+      <View aria-hidden importantForAccessibility="no-hide-descendants" style={{ pointerEvents: 'none' }}>
+        <Interruptor rotulo={titulo} ligado={ligado} aoMudar={aoMudar} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -321,16 +422,18 @@ export function SeletorDeMes({ titulo, detalhe, aoVoltar, aoAvancar }: {
   return (
     <View style={estilos.linhaEntre}>
       <BotaoDeIcone nome="chevron-back" rotulo="Mês anterior" aoTocar={aoVoltar} />
-      <View accessibilityLiveRegion="polite" style={{ alignItems: 'center' }}>
-        <Texto tipo="titulo">{titulo}</Texto>
-        {detalhe ? <Texto tipo="nota" cor="suave">{detalhe}</Texto> : null}
+      {/* Encolhe: com a letra no máximo, o título empurraria a seta para fora da tela. */}
+      <View accessibilityLiveRegion="polite" style={{ flex: 1, alignItems: 'center' }}>
+        <Texto tipo="titulo" style={{ textAlign: 'center' }}>{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>{detalhe}</Texto> : null}
       </View>
       <BotaoDeIcone nome="chevron-forward" rotulo="Próximo mês" aoTocar={aoAvancar} />
     </View>
   );
 }
 
-export function Barra({ fracao, cor = 'acento' }: { fracao: number; cor?: keyof Cores }) {
+/** A cor de destaque é a do que se toca: a barra só mostra, e fica neutra. */
+export function Barra({ fracao, cor = 'suave' }: { fracao: number; cor?: keyof Cores }) {
   const cores = useCores();
   return (
     <View style={{ height: 6, borderRadius: 3, backgroundColor: cores.linha, overflow: 'hidden' }}>
@@ -342,7 +445,10 @@ export function Barra({ fracao, cor = 'acento' }: { fracao: number; cor?: keyof 
 const estilos = StyleSheet.create({
   linhaEntre: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cartela: { borderRadius: raio, paddingHorizontal: espaco.m, paddingVertical: espaco.p },
+  emendaAcima: { borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: 0 },
+  emendaAbaixo: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: 0 },
   botao: { minHeight: 52, borderRadius: raio, alignItems: 'center', justifyContent: 'center', paddingHorizontal: espaco.m },
+  botaoJusto: { minHeight: 48, minWidth: 48, paddingHorizontal: espaco.p, marginRight: -espaco.p },
   botaoDeIcone: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   iconeCheio: { width: 60, height: 52, borderRadius: raio },
   campo: { minHeight: 50, borderRadius: raio, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },
@@ -350,5 +456,6 @@ const estilos = StyleSheet.create({
   campoDeValor: { minHeight: 68, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   valorGrande: { flexShrink: 1, fontSize: 44, lineHeight: 52, letterSpacing: -1, fontFamily: fontes.forte, fontVariant: ['tabular-nums'] },
   pilula: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1 },
-  linha: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: espaco.p },
+  tituloEValor: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 12 },
+  linha: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: espaco.p },
 });

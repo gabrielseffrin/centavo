@@ -269,6 +269,92 @@ const MIGRACOES = [
   -- A primeira abertura já traz os investimentos, sem esperar a hora da próxima busca.
   DELETE FROM preferencias WHERE chave = 'busca-do-banco';
   `,
+  `
+  -- O que cada aplicação do banco valia em cada dia. A Pluggy só diz o valor de hoje: o que não for guardado na leitura se
+  -- perde. Leva o que porQueFicaFora usa porque a posição some quando a pessoa autoriza o banco de novo, e o histórico fica:
+  -- a vencida e a resgatada que o banco ainda mostra têm valor aqui, mas não contam.
+  CREATE TABLE historico_das_posicoes (
+    posicao_id TEXT NOT NULL,
+    -- O dia a que o valor se refere, como em posicoes_do_banco.
+    dia TEXT NOT NULL,
+    conexao_id INTEGER NOT NULL REFERENCES pluggy_conexoes (id) ON DELETE CASCADE,
+    conta_id TEXT,
+    classe TEXT,
+    subtipo TEXT,
+    situacao TEXT,
+    vencimento TEXT,
+    nome TEXT NOT NULL,
+    -- Zero no líquido: acabou neste dia. Sem linhas novas e sem o zero: o banco parou de atualizar.
+    liquido_centavos INTEGER,
+    bruto_centavos INTEGER,
+    aplicado_centavos INTEGER,
+    -- A escolha da pessoa na hora da leitura.
+    contar INTEGER,
+    PRIMARY KEY (posicao_id, dia)
+  ) STRICT, WITHOUT ROWID;
+  INSERT INTO historico_das_posicoes
+    SELECT id, dia, conexao_id, conta_id, classe, subtipo, situacao, vencimento, nome, liquido_centavos, bruto_centavos, aplicado_centavos, contar
+    FROM posicoes_do_banco WHERE COALESCE(liquido_centavos, bruto_centavos) <> 0;
+  `,
+  `
+  -- O tipo da operação e quem está do outro lado, para reconhecer quem paga o salário ou manda a parte da fatura.
+  -- Do CPF, só os seis algarismos do meio, como nos comprovantes de Pix.
+  ALTER TABLE compras_do_banco ADD COLUMN operacao TEXT;
+  ALTER TABLE compras_do_banco ADD COLUMN documento TEXT;
+  -- A entrada que era a parte de alguém no cartão: não é receita, e fica de fora.
+  ALTER TABLE compras_do_banco ADD COLUMN parte_de INTEGER REFERENCES pessoas (id) ON DELETE SET NULL;
+
+  -- Quanto dela foi para cada fatura.
+  CREATE TABLE partes_recebidas (
+    compra_id INTEGER NOT NULL REFERENCES compras_do_banco (id) ON DELETE CASCADE,
+    meio_id INTEGER NOT NULL REFERENCES meios (id) ON DELETE CASCADE,
+    competencia TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL,
+    -- 0: já estava em acertos, registrada à mão, e esta linha só diz de onde veio.
+    somou INTEGER NOT NULL CHECK (somou IN (0, 1)),
+    PRIMARY KEY (compra_id, meio_id, competencia)
+  ) STRICT;
+
+  -- O dia do último valor registrado à mão, para reconhecer o mesmo dinheiro quando ele aparecer no banco. Null: de antes desta versão.
+  ALTER TABLE acertos ADD COLUMN marcado_em TEXT;
+
+  -- O que entra na conta era ignorado. Null traz desde o mesmo dia que as compras. Vazio é de quem já usava o app: a
+  -- próxima busca põe o começo do salário em uso, porque o que veio antes não muda mais nada e viraria uma fila de perguntas.
+  ALTER TABLE pluggy_contas ADD COLUMN entradas_desde TEXT;
+  UPDATE pluggy_contas SET entradas_desde = '';
+  DELETE FROM preferencias WHERE chave = 'busca-do-banco';
+  `,
+  `
+  -- Aluguel, internet, assinatura: o que se paga todo mês, em um cartão, uma conta ou dinheiro.
+  CREATE TABLE contas_fixas (
+    id INTEGER PRIMARY KEY,
+    descricao TEXT NOT NULL,
+    valor_centavos INTEGER NOT NULL CHECK (valor_centavos > 0),
+    -- O previsto é o último valor pago. Este vale até haver um pagamento deste mês em diante.
+    valor_desde TEXT NOT NULL DEFAULT '',
+    dia INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 31),
+    meio_id INTEGER NOT NULL REFERENCES meios (id),
+    categoria_id INTEGER REFERENCES categorias (id) ON DELETE SET NULL,
+    criada_em TEXT NOT NULL,
+    encerrada_em TEXT
+  ) STRICT;
+
+  -- O gasto que pagou a conta de cada mês, e só um por mês.
+  ALTER TABLE lancamentos ADD COLUMN conta_fixa_id INTEGER REFERENCES contas_fixas (id) ON DELETE SET NULL;
+  ALTER TABLE lancamentos ADD COLUMN conta_fixa_mes TEXT;
+  CREATE UNIQUE INDEX uma_conta_por_mes ON lancamentos (conta_fixa_id, conta_fixa_mes) WHERE conta_fixa_id IS NOT NULL;
+
+  -- Os meses em que a pessoa disse que não tem.
+  CREATE TABLE contas_dispensadas (
+    conta_id INTEGER NOT NULL REFERENCES contas_fixas (id) ON DELETE CASCADE,
+    mes TEXT NOT NULL,
+    PRIMARY KEY (conta_id, mes)
+  ) STRICT, WITHOUT ROWID;
+  `,
+  `
+  -- Quanto a pessoa quer gastar por mês. É o mesmo todo mês, e só nas categorias de gasto.
+  ALTER TABLE categorias ADD COLUMN limite_centavos INTEGER CHECK (limite_centavos > 0);
+  `,
 ];
 
 export const VERSAO_DO_ESQUEMA = MIGRACOES.length;

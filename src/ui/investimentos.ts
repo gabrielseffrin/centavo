@@ -3,6 +3,7 @@ import { diaCompleto, diaCurto, diasEntre, type Dia } from '@/dominio/datas';
 import { formatarReais, type Centavos } from '@/dominio/dinheiro';
 import { descreverVencimento, type TipoDeInvestimento, type TipoDeRegistro } from '@/dominio/investimento';
 import { semAcento } from '@/dominio/nota/palavras';
+import { comMaiuscula } from '@/dominio/texto';
 
 export const ICONE_DO_INVESTIMENTO: Record<TipoDeInvestimento, string> = {
   cofrinho: 'wallet-outline',
@@ -10,26 +11,21 @@ export const ICONE_DO_INVESTIMENTO: Record<TipoDeInvestimento, string> = {
 };
 
 export const NOME_DO_REGISTRO: Record<TipoDeRegistro, string> = {
-  inicial: 'Já estava aplicado',
+  inicial: 'Valor inicial',
   aplicacao: 'Aplicação',
   resgate: 'Resgate',
   atualizacao: 'Valor atualizado',
 };
 
-export const comMaiuscula = (frase: string) => `${frase.charAt(0).toUpperCase()}${frase.slice(1)}`;
-
 /** Pode cair: o valor líquido desconta imposto, e um resgate antecipado pode render menos. */
-export function frasesDeRendimento(valor: Centavos): { curta: string; ateAgora: string } {
-  if (valor === 0) return { curta: 'sem rendimento ainda', ateAgora: 'Sem rendimento registrado ainda.' };
-  const curta = `${valor > 0 ? 'rendeu' : 'perdeu'} ${formatarReais(Math.abs(valor))}`;
-  return { curta, ateAgora: `${comMaiuscula(curta)} até agora.` };
+export function dizerRendimento(valor: Centavos): string {
+  return valor === 0 ? 'sem rendimento ainda' : `${valor > 0 ? 'rendeu' : 'perdeu'} ${formatarReais(Math.abs(valor))}`;
 }
 
 export function fraseDaCarteira({ rendeu, semRendimento, imposto }: Pick<Carteira, 'rendeu' | 'semRendimento' | 'imposto'>): string {
-  if (rendeu === 0 && semRendimento > 0) return 'O banco não diz quanto rendeu.';
-  const { curta, ateAgora } = frasesDeRendimento(rendeu);
-  const frase = rendeu !== 0 && imposto > 0 ? `${comMaiuscula(curta)} até agora, já sem ${formatarReais(imposto)} de imposto.` : ateAgora;
-  return semRendimento > 0 ? `${frase} Sem contar ${semRendimento} em que o banco não deixa saber.` : frase;
+  if (rendeu === 0 && semRendimento > 0) return 'O banco não diz quanto rendeu';
+  const frase = `${comMaiuscula(dizerRendimento(rendeu))}${rendeu !== 0 && imposto > 0 ? ', já sem o imposto' : ''}`;
+  return semRendimento > 0 ? `${frase}. Sem contar ${semRendimento} em que o banco não deixa saber.` : frase;
 }
 
 // O que vem do banco. A Pluggy cria tipos sem avisar: o que não está aqui cai na classe, e depois em "Outro investimento".
@@ -47,14 +43,12 @@ const CLASSES: Record<string, string> = {
 export const tipoDaPosicao = ({ contaId, classe, subtipo }: Pick<DoBanco, 'contaId' | 'classe' | 'subtipo'>): string =>
   (contaId ? 'Reservado na conta' : SUBTIPOS[subtipo ?? ''] ?? CLASSES[classe ?? ''] ?? 'Outro investimento');
 
-export const iconeDaPosicao = ({ contaId }: Pick<DoBanco, 'contaId'>) => (contaId ? ICONE_DO_INVESTIMENTO.cofrinho : ICONE_DO_INVESTIMENTO.cdb);
-
 /** O nome que o banco dá costuma começar pelo tipo: "CDB - ITAU UNIBANCO S.A.". */
-const nomeJaDiz = (nome: string, tipo: string) => semAcento(nome).split(/[^A-Z0-9]+/).includes(semAcento(tipo).split(' ')[0]!);
+export const nomeJaDiz = (nome: string, tipo: string) => semAcento(nome).split(/[^A-Z0-9]+/).includes(semAcento(tipo).split(' ')[0]!);
 
 const DIAS_ATE_MOSTRAR_O_DIA = 5;
 
-/** `diaDoBanco` é o da posição mais nova, que já aparece no título. Com `noGrupo`, o nome, o tipo e o vencimento estão ao lado. */
+/** O rendimento fica embaixo do valor. `diaDoBanco` é o da posição mais nova, que já aparece no título. Com `noGrupo`, o nome, o tipo e o vencimento estão ao lado. */
 export function detalheDaPosicao(p: DoBanco, { diaDoBanco, hoje, noGrupo = false }: { diaDoBanco: Dia; hoje: Dia; noGrupo?: boolean }): string {
   if (p.valor === 0) return 'O banco não informou o valor em reais';
   const tipo = tipoDaPosicao(p);
@@ -63,7 +57,7 @@ export function detalheDaPosicao(p: DoBanco, { diaDoBanco, hoje, noGrupo = false
     !noGrupo && !nomeJaDiz(p.nome, tipo) && tipo,
     !noGrupo && p.vencimento && descreverVencimento(p.vencimento, hoje),
     noGrupo && p.vencimento && p.aplicadoEm && `aplicado em ${diaCompleto(p.aplicadoEm)}`,
-    p.rendeu !== null ? frasesDeRendimento(p.rendeu).curta : p.liquido !== null && p.aplicado !== null && `de ${formatarReais(p.aplicado)} aplicados`,
+    p.rendeu === null && p.liquido !== null && p.aplicado !== null && `de ${formatarReais(p.aplicado)} aplicados`,
     p.liquido === null && 'valor bruto',
     diasEntre(p.dia, diaDoBanco) > DIAS_ATE_MOSTRAR_O_DIA && `valor de ${diaCurto(p.dia)}`,
   ].filter((parte) => typeof parte === 'string');

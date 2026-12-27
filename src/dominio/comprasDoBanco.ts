@@ -7,7 +7,7 @@ import { somarDias } from './periodo';
 /** Ficou de fora sozinha: não é gasto, é dinheiro que só mudou de lugar. */
 export type MotivoDeFora = 'fatura' | 'guardado' | 'transferencia';
 /** O que o banco não disse, e a pessoa precisa conferir antes de lançar. */
-export type FaltaConferir = 'moeda' | 'parcelas' | 'dia' | 'pagamento' | 'talvez-fatura' | 'talvez-guardado';
+export type FaltaConferir = 'moeda' | 'parcelas' | 'dia' | 'pagamento' | 'talvez-fatura' | 'talvez-guardado' | 'propria' | 'emprestimo';
 /** `valor`: já lançada, e o banco mudou o valor depois. */
 type Motivo = MotivoDeFora | FaltaConferir | 'valor' | null;
 
@@ -30,6 +30,10 @@ export type Transacao = {
   ramo: string | null;
   /** Os quatro últimos números do cartão usado. O adicional e cada virtual têm os seus. */
   final: string | null;
+  /** Só na conta: o tipo que o Open Finance dá, como PIX ou FOLHA_PAGAMENTO. */
+  operacao: string | null;
+  /** Só na conta: de quem está do outro lado. Do CPF, os seis algarismos do meio. */
+  documento: string | null;
   motivo: Motivo;
 };
 
@@ -45,6 +49,8 @@ export type CompraLida = {
   pendente: boolean;
   ramo: string | null;
   final: string | null;
+  operacao: string | null;
+  documento: string | null;
   motivo: Motivo;
 };
 export type CompraGravada = CompraLida & {
@@ -63,6 +69,10 @@ export type CompraGravada = CompraLida & {
 /** Um lançamento que ainda não está ligado a nenhuma compra do banco. */
 export type Lancado = {
   id: number; meioId: number; tipo: 'gasto' | 'receita'; descricao: string; valor: Centavos; parcelas: number; data: Dia; donoId?: number | null;
+  /** O salário, ou outra entrada fixa, que a pessoa confirmou. */
+  entradaFixaId?: number | null;
+  /** A conta fixa que ele paga. */
+  contaFixaId?: number | null;
 };
 
 export const ficaDeFora = (motivo: Motivo) => motivo === 'fatura' || motivo === 'guardado' || motivo === 'transferencia';
@@ -130,6 +140,8 @@ function juntar(grupo: Transacao[]): CompraLida {
     pendente: grupo.every((t) => t.pendente),
     ramo: emOrdem.find((t) => t.ramo)?.ramo ?? null,
     final: emOrdem.find((t) => t.final)?.final ?? null,
+    operacao: primeira.operacao,
+    documento: primeira.documento,
     motivo: motivos.find(Boolean) ?? (comDia ? null : 'dia'),
   };
 }
@@ -212,6 +224,8 @@ export function ligarIguais(compras: CompraGravada[], lancados: Lancado[]): Map<
         const rivais = possiveis[0] ? compras.filter((c) => !ligadas.has(c.id) && serve(c, possiveis[0]!)).length : 0;
         // Dois cafés iguais no mesmo dia, dos dois lados: tanto faz qual é qual, a não ser que cada um seja de uma pessoa.
         if (possiveis.length === 0 || possiveis.length !== rivais || (rivais > 1 && compra.motivo === 'dia')) continue;
+        // A conta fixa aprende o nome do que for ligado a ela: só o valor e o dia não bastam.
+        if (!peloNome && possiveis.some((l) => l.contaFixaId)) continue;
         const doDono = possiveis.find((l) => (l.donoId ?? null) === (compra.donoDoFinal ?? null));
         // Um lançamento de cada pessoa, e nenhum é de quem usa este final, ou ninguém disse quem é: só a pessoa sabe qual é qual.
         const variosDonos = possiveis.some((l) => (l.donoId ?? null) !== (possiveis[0]!.donoId ?? null));

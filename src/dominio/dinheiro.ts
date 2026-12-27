@@ -12,6 +12,14 @@ export function formatarReais(valor: Centavos): string {
   return `${valor < 0 ? '−' : ''}R$\u00A0${reais},${centavos}`;
 }
 
+/** Para onde não cabe o valor inteiro, como embaixo de uma barra: "850", "1,2 mil". */
+export function valorCurto(valor: Centavos): string {
+  const reais = Math.round(Math.abs(valor) / 100);
+  if (reais < 1000) return `${valor < 0 && reais > 0 ? '−' : ''}${reais}`;
+  const [parte, nome] = reais < 999_500 ? [reais / 1000, 'mil'] : [reais / 1_000_000, 'mi'];
+  return `${valor < 0 ? '−' : ''}${(parte < 9.95 ? parte.toFixed(1).replace('.0', '') : parte.toFixed(0)).replace('.', ',')} ${nome}`;
+}
+
 export type Tecla = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '00' | 'apagar' | 'zerar';
 
 /** Os dígitos entram pela direita, como nos apps de banco: "1", "12", "123" → 0,01 · 0,12 · 1,23. */

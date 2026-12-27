@@ -13,6 +13,7 @@ import { MODO_DE_TESTE } from '@/seguranca/modoDeTeste';
 import { ProvedorDeSessao, useSessao } from '@/seguranca/Sessao';
 import { Acesso } from '@/ui/Acesso';
 import { Texto } from '@/ui/basico';
+import { LugarDasPerguntas } from '@/ui/LugarDasPerguntas';
 import { fontes, useCores } from '@/ui/tema';
 
 // No Expo Go não há dado real para esconder, e prints ajudam a apontar problemas.
@@ -30,7 +31,7 @@ export default function Raiz() {
       <StatusBar style="auto" />
       {/* No Android, a pilha de telas não tem fundo próprio: sem este, as animações mostram o branco da janela. */}
       <SafeAreaProvider style={{ flex: 1, backgroundColor: fundo }}>
-        <Conteudo fontesProntas={prontas} />
+        <LugarDasPerguntas><Conteudo fontesProntas={prontas} /></LugarDasPerguntas>
       </SafeAreaProvider>
       {MODO_DE_TESTE ? <AvisoDeTeste /> : null}
     </ProvedorDeSessao>
@@ -70,14 +71,19 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
       <Stack.Screen name="meio/pessoas" options={{ title: 'Quem usa este cartão' }} />
       <Stack.Screen name="acerto" options={{ presentation: 'modal', title: '' }} />
       <Stack.Screen name="entrada" options={{ presentation: 'modal' }} />
+      <Stack.Screen name="conta-fixa" options={{ presentation: 'modal' }} />
       <Stack.Screen name="convenio" options={{ presentation: 'modal', title: 'Convênio' }} />
       <Stack.Screen name="investimento/editar" options={{ presentation: 'modal' }} />
       <Stack.Screen name="investimento/registro" options={{ presentation: 'modal' }} />
       <Stack.Screen name="meio/[id]" options={{ title: '' }} />
       <Stack.Screen name="investimento/[id]" options={{ title: '' }} />
-      <Stack.Screen name="investimento/posicao" options={{ title: 'No banco' }} />
-      <Stack.Screen name="categorias" options={{ title: 'Categorias' }} />
-      <Stack.Screen name="banco" options={{ title: 'Compras do banco' }} />
+      <Stack.Screen name="investimento/posicao" options={{ title: '' }} />
+      <Stack.Screen name="categorias" options={{ title: 'Categorias e limites' }} />
+      <Stack.Screen name="gastos" options={{ title: 'Gastos por mês' }} />
+      <Stack.Screen name="categoria" options={{ title: '' }} />
+      <Stack.Screen name="limite" options={{ presentation: 'modal', title: '' }} />
+      <Stack.Screen name="planilha" options={{ title: 'Exportar para planilha' }} />
+      <Stack.Screen name="banco" options={{ title: 'Para conferir' }} />
       <Stack.Screen name="pluggy" options={{ title: 'Conexão com o banco' }} />
       <Stack.Screen name="senha" options={{ title: 'Trocar senha' }} />
       <Stack.Screen name="backup" options={{ title: 'Fazer backup' }} />

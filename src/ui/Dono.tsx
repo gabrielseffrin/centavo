@@ -1,13 +1,8 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { View } from 'react-native';
-import type { FinaisSemDono, Parte } from '@/dados/panorama';
+import type { Parte } from '@/dados/panorama';
 import type { Pessoa } from '@/dados/repositorio';
-import { mesPorExtenso } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
-import { useRepositorio } from '@/seguranca/Sessao';
-import { avisar, mensagemDe } from './avisos';
-import { Botao, Cartela, Dinheiro, Escolha, Linha } from './basico';
+import { Cartela, Dinheiro, Escolha, Icone, Linha } from './basico';
 
 /** Depois de uma resposta a lista sobe, e o segundo toque de um toque duplo responderia pela pergunta seguinte. */
 export const PAUSA_MS = 500;
@@ -49,10 +44,10 @@ function situacaoDaParte({ falta, recebido, fechada }: Parte): string {
   if (falta < 0) return `Falta devolver ${formatarReais(-falta)}`;
   if (falta === 0) return recebido === 0 ? 'Nada a receber' : recebido < 0 ? 'Devolvido' : 'Recebido';
   if (recebido !== 0) return `Falta receber ${formatarReais(falta)}`;
-  return fechada ? 'Falta receber' : 'Até agora. Toque quando receber';
+  return fechada ? 'Falta receber' : '';
 }
 
-const abrirAcerto = ({ pessoaId, cartao, competencia }: Parte) =>
+export const abrirAcerto = ({ pessoaId, cartao, competencia }: Parte) =>
   router.navigate({ pathname: '/acerto', params: { pessoa: pessoaId, meio: cartao.id, fatura: competencia } });
 
 /** Como o total da fatura se divide. */
@@ -63,49 +58,9 @@ export function PartesDaFatura({ meu, partes }: { meu: number; partes: Parte[] }
       <Linha icone="person-outline" titulo="Sua parte" direita={<Dinheiro tipo="forte" valor={meu} />} />
       {partes.map((parte) => (
         <Linha key={parte.pessoaId} icone="people-outline" titulo={parte.nome} detalhe={situacaoDaParte(parte)}
-          aoTocar={parte.falta === null ? undefined : () => abrirAcerto(parte)} direita={<Dinheiro tipo="forte" valor={parte.valor} />} />
+          aoTocar={parte.falta === null ? undefined : () => abrirAcerto(parte)}
+          direita={<><Dinheiro tipo="forte" valor={parte.valor} />{parte.falta === null ? null : <Icone nome="chevron-forward" />}</>} />
       ))}
     </Cartela>
   );
-}
-
-/** O que falta acertar das faturas que já fecharam. */
-export function AReceber({ partes }: { partes: Parte[] }) {
-  const pendentes = partes.filter((p) => p.fechada && p.falta);
-  if (pendentes.length === 0) return null;
-  return (
-    <Cartela>
-      {pendentes.map((parte) => (
-        <Linha key={`${parte.pessoaId}/${parte.cartao.id}/${parte.competencia}`} icone="people-outline"
-          titulo={parte.nome}
-          detalhe={`Falta ${parte.falta! > 0 ? 'receber' : 'devolver'}. ${mesPorExtenso(parte.competencia)}, ${parte.cartao.nome}`}
-          aoTocar={() => abrirAcerto(parte)} direita={<Dinheiro tipo="forte" valor={Math.abs(parte.falta!)} />} />
-      ))}
-    </Cartela>
-  );
-}
-
-/** A pergunta que separa os gastos de cada um. Some depois de respondida. */
-export function AvisoDeFinais({ semDono }: { semDono: FinaisSemDono[] }) {
-  const repo = useRepositorio();
-  const [ocupado, setOcupado] = useState(false);
-
-  async function saoMeus({ cartao, finais }: FinaisSemDono) {
-    setOcupado(true);
-    try { await repo.responderFinais(cartao.id, finais.map((f) => f.final), null); } catch (e) { avisar('Não foi possível salvar', mensagemDe(e)); }
-    setTimeout(() => setOcupado(false), PAUSA_MS);
-  }
-
-  return semDono.map(({ cartao, finais, temOutraPessoa }) => (
-    <Cartela key={cartao.id}>
-      <Linha icone="people-outline"
-        titulo={!temOutraPessoa ? `Alguém mais usa ${cartao.nome}?` : finais.length === 1 ? `De quem é o final ${finais[0]!.final}?` : `De quem são ${finais.length} finais?`}
-        detalhe={temOutraPessoa ? `Em ${cartao.nome}. Cartão virtual também tem final próprio.` : 'Há compras com mais de um final. Cartão virtual também tem o seu.'} />
-      <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
-        <Botao titulo={!temOutraPessoa ? 'Só eu' : finais.length === 1 ? 'É meu' : 'São meus'} tipo="vazado" desativado={ocupado}
-          aoTocar={() => void saoMeus({ cartao, finais, temOutraPessoa })} />
-        <Botao titulo={temOutraPessoa ? 'Escolher' : 'Sim, separar'} tipo="vazado" desativado={ocupado} aoTocar={() => router.navigate({ pathname: '/meio/pessoas', params: { id: cartao.id } })} />
-      </View>
-    </Cartela>
-  ));
 }

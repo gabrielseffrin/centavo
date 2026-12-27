@@ -4,7 +4,7 @@ import { diaCompleto, hoje } from '@/dominio/datas';
 import { acompanhar, descreverVencimento, type Passo, type TipoDeRegistro } from '@/dominio/investimento';
 import { useConsulta } from '@/seguranca/Sessao';
 import { Botao, BotaoDeIcone, Cartela, Dinheiro, Linha, Secao, Tela, Texto, Total } from '@/ui/basico';
-import { frasesDeRendimento, NOME_DO_REGISTRO } from '@/ui/investimentos';
+import { dizerRendimento, NOME_DO_REGISTRO } from '@/ui/investimentos';
 import { espaco } from '@/ui/tema';
 
 export default function TelaDoInvestimento() {
@@ -15,6 +15,8 @@ export default function TelaDoInvestimento() {
   const { nome, instituicao, vencimento, registros, noBanco } = investimento;
   const { valor, aplicado, resgatado, rendimento, informadoEm, passos } = acompanhar(registros);
   const vazio = passos.length === 0;
+  /** Onde está já aparece ao lado do dia. */
+  const mostraOnde = !noBanco && valor > 0 && informadoEm !== null;
   const registrar = (tipo: TipoDeRegistro) =>
     router.push({ pathname: '/investimento/registro', params: { investimento: id, tipo } });
 
@@ -33,12 +35,12 @@ export default function TelaDoInvestimento() {
       <View style={{ alignItems: 'center', gap: 4 }}>
         {noBanco ? null : <Dinheiro tipo="destaque" valor={valor} adjustsFontSizeToFit numberOfLines={1} />}
         <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>
-          {noBanco && !passos.at(-1)?.total ? 'O valor deste dinheiro vem do banco, na aba Investimentos. Aqui ficam o que você aplicou e o que resgatou, para a sobra do salário ficar certa.'
+          {noBanco && !passos.at(-1)?.total ? 'O valor vem do banco. Aqui fica o que você aplicou e resgatou, para acertar a sobra.'
             : vazio ? 'Nada aplicado ainda.'
             : valor === 0 ? (passos.at(-1)!.total ? 'Já resgatado.' : 'Pelas contas, não sobrou nada. Se ainda há dinheiro lá, atualize o valor.')
-              : informadoEm ? `Valor informado em ${diaCompleto(informadoEm)}` : 'Só o que você aplicou. Atualize para ver o rendimento.'}
+              : informadoEm ? `${instituicao ? `${instituicao}, atualizado` : 'Atualizado'} em ${diaCompleto(informadoEm)}` : 'Só o que você aplicou. Atualize para ver o rendimento.'}
         </Texto>
-        {[instituicao, vencimento && descreverVencimento(vencimento, hoje())].filter(Boolean).map((texto) => (
+        {[mostraOnde ? '' : instituicao, vencimento ? descreverVencimento(vencimento, hoje()) : ''].filter((texto) => texto !== '').map((texto) => (
           <Texto key={texto} tipo="nota" cor="suave">{texto}</Texto>
         ))}
       </View>
@@ -51,12 +53,12 @@ export default function TelaDoInvestimento() {
         </Cartela>
       )}
 
-      {noBanco ? <Botao titulo="Resgatar" tipo="vazado" aoTocar={() => registrar('resgate')} /> : valor > 0 ? (
+      {noBanco ? <Botao titulo="Resgatar" tipo="claro" aoTocar={() => registrar('resgate')} /> : valor > 0 ? (
         <View style={{ flexDirection: 'row', gap: espaco.p }}>
-          <View style={{ flex: 1 }}><Botao titulo="Aplicar" tipo="vazado" aoTocar={() => registrar('aplicacao')} /></View>
-          <View style={{ flex: 1 }}><Botao titulo="Resgatar" tipo="vazado" aoTocar={() => registrar('resgate')} /></View>
+          <View style={{ flex: 1 }}><Botao titulo="Aplicar" tipo="claro" aoTocar={() => registrar('aplicacao')} /></View>
+          <View style={{ flex: 1 }}><Botao titulo="Resgatar" tipo="claro" aoTocar={() => registrar('resgate')} /></View>
         </View>
-      ) : vazio ? null : <Botao titulo="Atualizar valor" tipo="vazado" aoTocar={() => registrar('atualizacao')} />}
+      ) : vazio ? null : <Botao titulo="Atualizar valor" tipo="claro" aoTocar={() => registrar('atualizacao')} />}
 
       {vazio ? null : (
         <Secao titulo="Histórico">
@@ -74,5 +76,5 @@ export default function TelaDoInvestimento() {
 }
 
 function detalheDoPasso({ data, rendeu }: Passo): string {
-  return rendeu === 0 ? diaCompleto(data) : `${diaCompleto(data)}, ${frasesDeRendimento(rendeu).curta}`;
+  return rendeu === 0 ? diaCompleto(data) : `${diaCompleto(data)}, ${dizerRendimento(rendeu)}`;
 }

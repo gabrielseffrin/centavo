@@ -3,16 +3,17 @@ import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { carteira, type Banco, type Cadastrado, type DoBanco } from '@/dados/panorama';
 import { diaCurto, diasEntre, hoje, type Dia } from '@/dominio/datas';
-import { formatarReais } from '@/dominio/dinheiro';
+import { juntarDetalhes } from '@/dominio/detalhes';
+import { formatarReais, type Centavos } from '@/dominio/dinheiro';
 import { descreverVencimento } from '@/dominio/investimento';
 import { juntarIguais } from '@/dominio/posicoes';
 import { avisosDosInvestimentos, buscarCompras } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, mensagemDe } from '@/ui/avisos';
-import { Botao, Cartela, Dinheiro, Icone, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, Cartela, Dinheiro, Icone, Linha, LinhaDeAdicionar, Secao, Tela, Texto } from '@/ui/basico';
 import { PAUSA_MS } from '@/ui/Dono';
 import {
-  detalheDaPosicao, fraseDaCarteira, frasesDeRendimento, iconeDaPosicao, ICONE_DO_INVESTIMENTO, porQueEstaFora, tituloNoGrupo,
+  detalheDaPosicao, dizerRendimento, fraseDaCarteira, ICONE_DO_INVESTIMENTO, porQueEstaFora, tituloNoGrupo,
 } from '@/ui/investimentos';
 import { espaco } from '@/ui/tema';
 
@@ -21,6 +22,7 @@ const DIAS_ATE_PEDIR_ATUALIZACAO = 30;
 const IGUAIS_POR_VEZ = 30;
 
 const abrirPosicao = ({ id }: DoBanco) => router.navigate({ pathname: '/investimento/posicao', params: { id } });
+const adicionar = () => router.navigate('/investimento/editar');
 const somar = (posicoes: DoBanco[]) => posicoes.reduce((soma, p) => soma + p.valor, 0);
 
 export default function Investimentos() {
@@ -52,8 +54,7 @@ export default function Investimentos() {
     setVez(vez + 1);
   };
   return (
-    <Tela topo rodape={<Botao titulo="Novo investimento" aoTocar={() => router.push('/investimento/editar')} />}>
-      <Texto tipo="titulo">Investimentos</Texto>
+    <Tela topo>
       {vazio ? (
         <Vazio temBanco={temBanco} bancoLido={bancoLido} buscando={buscando} falha={avisos.length > 0 ? null : falha} temAviso={avisos.length > 0}
           aoTentar={tentar} />
@@ -75,41 +76,51 @@ export default function Investimentos() {
       {perguntas.length > 0 ? <Perguntas perguntas={perguntas} /> : null}
       {bancos.map((banco) => <DoMesmoBanco key={banco.conexaoId} banco={banco} />)}
       {doBanco ? (
-        <Texto tipo="nota" cor="suave">
-          O que vem do banco só é mostrado aqui. Para uma aplicação sair da sobra do salário, cadastre em Novo investimento.
-        </Texto>
+        <Texto tipo="nota" cor="suave">O que vem do banco não mexe na sobra do salário. Se saiu do salário, registre à mão.</Texto>
       ) : null}
-      {cadastrados.length > 0 ? <Secao titulo={doBanco ? 'Cadastrados por você' : undefined}><Cadastrados itens={cadastrados} /></Secao> : null}
+      {vazio ? null : (
+        <Secao titulo={doBanco ? 'Cadastrados por você' : undefined}>
+          <Cartela>
+            {cadastrados.map((c) => <LinhaDoCadastrado key={c.investimento.id} item={c} />)}
+            <LinhaDeAdicionar titulo="Adicionar investimento" aoTocar={adicionar} />
+          </Cartela>
+        </Secao>
+      )}
       {fora.length > 0 ? <ForaDoTotal posicoes={fora} /> : null}
-      {resgatados.length > 0 ? <Secao titulo="Já resgatados"><Cadastrados itens={resgatados} /></Secao> : null}
+      {resgatados.length > 0 ? (
+        <Secao titulo="Já resgatados"><Cartela>{resgatados.map((c) => <LinhaDoCadastrado key={c.investimento.id} item={c} />)}</Cartela></Secao>
+      ) : null}
     </Tela>
   );
 }
 
+/** Enquanto não há nada para somar. Dá para adicionar à mão em qualquer caso, mesmo com o banco fora do ar. */
 function Vazio({ temBanco, bancoLido, buscando, falha, temAviso, aoTentar }: {
   temBanco: boolean; bancoLido: boolean; buscando: boolean; falha: string | null; temAviso: boolean; aoTentar: () => void;
 }) {
-  if (temBanco && buscando) return <Texto cor="suave" accessibilityLiveRegion="polite">Buscando no banco…</Texto>;
+  const aMao = <Botao titulo="Adicionar à mão" tipo="vazado" aoTocar={adicionar} />;
+  if (temBanco && buscando) return <><Texto cor="suave" accessibilityLiveRegion="polite">Buscando no banco…</Texto>{aMao}</>;
   if (temBanco && falha) {
     return (
       <Cartela style={{ paddingVertical: espaco.m }}>
         <Texto>{falha}</Texto>
         <Botao titulo="Tentar de novo" tipo="vazado" aoTocar={aoTentar} />
+        {aMao}
       </Cartela>
     );
   }
   // O aviso já diz o que fazer.
-  if (temBanco && temAviso) return null;
+  if (temBanco && temAviso) return aMao;
   // A busca pode ter sido feita por outra tela, logo depois de adicionar o banco.
-  if (temBanco && !bancoLido) return <Texto cor="suave">O banco ainda não mandou os investimentos. Pode levar alguns minutos.</Texto>;
+  if (temBanco && !bancoLido) return <><Texto cor="suave">O banco ainda não mandou os investimentos. Pode levar alguns minutos.</Texto>{aMao}</>;
   return (
     <Cartela style={{ paddingVertical: espaco.m }}>
       <Texto>
-        {temBanco
-          ? 'O banco não mandou nenhum investimento. O dinheiro que a conta aplica sozinha não aparece aqui, e uma aplicação nova pode levar alguns dias. O que faltar, cadastre à mão.'
-          : 'Cadastre seus cofrinhos e CDBs para ver quanto você tem guardado e quanto já rendeu. O que você aplica sai da sobra do salário, sem contar como gasto.'}
+        {temBanco ? 'O banco não mandou nenhum investimento. Um novo pode levar alguns dias. O que faltar, adicione à mão.'
+          : 'Veja aqui quanto você tem guardado e quanto já rendeu.'}
       </Texto>
       {temBanco ? null : <Botao titulo="Trazer do banco" tipo="vazado" aoTocar={() => router.navigate('/pluggy')} />}
+      {aMao}
     </Cartela>
   );
 }
@@ -124,10 +135,9 @@ function Perguntas({ perguntas }: { perguntas: Cadastrado[] }) {
     setTimeout(() => setOcupado(false), PAUSA_MS);
   }
   return (
-    <Secao titulo="Confira antes">
+    <Secao titulo="Para responder">
       <Texto tipo="nota" cor="suave">
-        O que você cadastrou à mão pode ser o mesmo dinheiro que o banco mostra abaixo, e fica fora do total até você responder. Se você
-        acabou de aplicar lá, é o mesmo: uma aplicação nova leva alguns dias para aparecer. O que você registrou continua valendo na sobra do salário.
+        Pode ser o mesmo dinheiro que o banco mostra abaixo. Até você responder, fica fora do total. Aplicou nesse banco há poucos dias? É o mesmo: ele demora a mostrar.
       </Texto>
       {perguntas.map(({ investimento: { id, nome, tipo }, posicao }) => (
         <Cartela key={id}>
@@ -143,16 +153,30 @@ function Perguntas({ perguntas }: { perguntas: Cadastrado[] }) {
   );
 }
 
+/** O valor e, embaixo, quanto rendeu. `rendeu` null é quando não dá para saber, e o alto da tela diz em quantos. */
+function ValorERendimento({ valor, rendeu }: { valor: Centavos; rendeu: Centavos | null }) {
+  return (
+    <View style={{ alignItems: 'flex-end' }}>
+      <Dinheiro tipo="forte" valor={valor} />
+      {rendeu ? (
+        <Texto tipo="nota" cor={rendeu > 0 ? 'positivo' : 'suave'} accessibilityLabel={dizerRendimento(rendeu)} style={{ fontVariant: ['tabular-nums'] }}>
+          {`${rendeu > 0 ? '+' : ''}${formatarReais(rendeu)}`}
+        </Texto>
+      ) : null}
+    </View>
+  );
+}
+
 function DoMesmoBanco({ banco: { nome, total, de, posicoes } }: { banco: Banco }) {
   const agora = hoje();
   return (
-    <Secao titulo={nome} acao={<Texto tipo="nota" cor="suave">{`${formatarReais(total)} em ${diaCurto(de)}`}</Texto>}>
+    <Secao titulo={`${nome}, em ${diaCurto(de)}`} acao={<Dinheiro tipo="nota" cor="suave" valor={total} />}>
       <Cartela>
         {juntarIguais(posicoes).map((iguais) => {
           const [p] = iguais as [DoBanco];
           return iguais.length > 1 ? <Iguais key={p.id} iguais={iguais} diaDoBanco={de} agora={agora} /> : (
-            <Linha key={p.id} icone={iconeDaPosicao(p)} titulo={p.nome} detalhe={detalheDaPosicao(p, { diaDoBanco: de, hoje: agora })}
-              direita={<Valor posicao={p} />} aoTocar={() => abrirPosicao(p)} />
+            <Linha key={p.id} titulo={p.nome} detalhe={detalheDaPosicao(p, { diaDoBanco: de, hoje: agora })}
+              direita={<ValorDoBanco posicao={p} />} aoTocar={() => abrirPosicao(p)} />
           );
         })}
       </Cartela>
@@ -161,18 +185,21 @@ function DoMesmoBanco({ banco: { nome, total, de, posicoes } }: { banco: Banco }
 }
 
 /** Sem valor em reais, zero pareceria uma aplicação que acabou. */
-const Valor = ({ posicao: { valor } }: { posicao: DoBanco }) => (valor > 0 ? <Dinheiro tipo="forte" valor={valor} /> : <Icone nome="chevron-forward" />);
+const ValorDoBanco = ({ posicao: { valor, rendeu } }: { posicao: DoBanco }) =>
+  (valor > 0 ? <ValorERendimento valor={valor} rendeu={rendeu} /> : <Icone nome="chevron-forward" />);
 
 function Iguais({ iguais, diaDoBanco, agora }: { iguais: DoBanco[]; diaDoBanco: Dia; agora: Dia }) {
   const [ate, setAte] = useState(0);
   const [p] = iguais as [DoBanco];
+  // Faltando o de uma, a soma diria menos do que rendeu.
+  const rendeu = iguais.some((igual) => igual.rendeu === null) ? null : iguais.reduce((soma, igual) => soma + igual.rendeu!, 0);
   return (
     <>
-      <Linha icone={iconeDaPosicao(p)} titulo={p.nome} detalhe={`${iguais.length} aplicações`} aoTocar={() => setAte(ate > 0 ? 0 : IGUAIS_POR_VEZ)}
-        direita={<><Dinheiro tipo="forte" valor={somar(iguais)} /><Icone nome={ate > 0 ? 'chevron-up' : 'chevron-down'} /></>} />
+      <Linha titulo={p.nome} detalhe={`${iguais.length} aplicações`} aoTocar={() => setAte(ate > 0 ? 0 : IGUAIS_POR_VEZ)}
+        aberta={ate > 0} direita={<ValorERendimento valor={somar(iguais)} rendeu={rendeu} />} />
       {iguais.slice(0, ate).map((igual) => (
         <Linha key={igual.id} titulo={tituloNoGrupo(igual, agora)} detalhe={detalheDaPosicao(igual, { diaDoBanco, hoje: agora, noGrupo: true })}
-          direita={<Dinheiro valor={igual.valor} />} aoTocar={() => abrirPosicao(igual)} />
+          direita={<ValorERendimento valor={igual.valor} rendeu={igual.rendeu} />} aoTocar={() => abrirPosicao(igual)} />
       ))}
       {ate > 0 && ate < iguais.length ? <Botao titulo="Mostrar mais" tipo="vazado" aoTocar={() => setAte(ate + IGUAIS_POR_VEZ)} /> : null}
     </>
@@ -184,9 +211,9 @@ function ForaDoTotal({ posicoes }: { posicoes: DoBanco[] }) {
   return (
     <Cartela>
       <Linha icone="remove-circle-outline" titulo={`Fora do total: ${posicoes.length}`} detalhe={`${posicoes.length === 1 ? 'Somaria' : 'Somariam'} ${formatarReais(somar(posicoes))}`}
-        aoTocar={() => setAberto(!aberto)} direita={<Icone nome={aberto ? 'chevron-up' : 'chevron-down'} />} />
+        aoTocar={() => setAberto(!aberto)} aberta={aberto} />
       {aberto ? posicoes.map((p) => (
-        <Linha key={p.id} titulo={p.nome} detalhe={`${porQueEstaFora(p)?.curto}. ${p.banco}`} direita={<Valor posicao={p} />} aoTocar={() => abrirPosicao(p)} />
+        <Linha key={p.id} titulo={p.nome} detalhe={`${porQueEstaFora(p)?.curto}. ${p.banco}`} direita={<ValorDoBanco posicao={{ ...p, rendeu: null }} />} aoTocar={() => abrirPosicao(p)} />
       )) : null}
     </Cartela>
   );
@@ -194,31 +221,23 @@ function ForaDoTotal({ posicoes }: { posicoes: DoBanco[] }) {
 
 const abrirCadastrado = (id: number) => router.push({ pathname: '/investimento/[id]', params: { id } });
 
-function Cadastrados({ itens }: { itens: Cadastrado[] }) {
+function LinhaDoCadastrado({ item }: { item: Cadastrado }) {
+  const { investimento: { id, nome, noBanco }, posicao } = item;
+  const vemDoBanco = noBanco && !posicao.passos.at(-1)?.total;
   return (
-    <Cartela>
-      {itens.map((item) => {
-        const { investimento: { id, tipo, nome, noBanco }, posicao } = item;
-        const vemDoBanco = noBanco && !posicao.passos.at(-1)?.total;
-        return (
-          <Linha key={id} icone={ICONE_DO_INVESTIMENTO[tipo]} titulo={nome}
-            detalhe={vemDoBanco ? 'O valor vem do banco. Aqui ficam suas aplicações e resgates' : detalheDoCadastrado(item)}
-            direita={vemDoBanco ? <Icone nome="chevron-forward" /> : <Dinheiro tipo="forte" valor={posicao.valor} />}
-            aoTocar={() => abrirCadastrado(id)} />
-        );
-      })}
-    </Cartela>
+    <Linha titulo={nome} detalhe={vemDoBanco ? 'Valor no banco. Aqui, aplicações e resgates' : detalheDoCadastrado(item)}
+      direita={vemDoBanco ? <Icone nome="chevron-forward" /> : <ValorERendimento valor={posicao.valor} rendeu={posicao.rendimento} />}
+      aoTocar={() => abrirCadastrado(id)} />
   );
 }
 
-function detalheDoCadastrado({ investimento: { instituicao, vencimento }, posicao: { valor, passos, rendimento, informadoEm } }: Cadastrado): string {
+/** Com vencimento, onde está fica para dentro do investimento. */
+function detalheDoCadastrado({ investimento: { instituicao, vencimento }, posicao: { valor, passos, informadoEm } }: Cadastrado): string | undefined {
   if (passos.length === 0) return 'Nada aplicado ainda';
-  const partes = [instituicao, frasesDeRendimento(rendimento).curta];
-  if (valor > 0) {
-    const conhecidoEm = informadoEm ?? passos[0]!.data;
-    if (diasEntre(conhecidoEm, hoje()) > DIAS_ATE_PEDIR_ATUALIZACAO) partes.push(`valor de ${diaCurto(conhecidoEm)}`);
-    // Por último, porque é o que pode ser cortado: o Resumo avisa quando estiver perto.
-    if (vencimento) partes.push(descreverVencimento(vencimento, hoje()).toLowerCase());
-  }
-  return partes.filter(Boolean).join(', ');
+  if (valor === 0) return instituicao || undefined;
+  const conhecidoEm = informadoEm ?? passos[0]!.data;
+  const velho = diasEntre(conhecidoEm, hoje()) > DIAS_ATE_PEDIR_ATUALIZACAO ? `valor de ${diaCurto(conhecidoEm)}` : null;
+  // O nome do banco fica como foi digitado; só a frase do app começa com maiúscula.
+  if (!vencimento && instituicao) return velho ? `${instituicao}, ${velho}` : instituicao;
+  return juntarDetalhes([vencimento && descreverVencimento(vencimento, hoje()), velho]);
 }

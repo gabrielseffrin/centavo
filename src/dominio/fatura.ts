@@ -1,4 +1,4 @@
-import { competenciaDoDia, diaNoMes, diasEntre, somarMeses, type Competencia, type Dia } from './datas';
+import { competenciaDoDia, diaNoMes, somarMeses, type Competencia, type Dia } from './datas';
 
 export type Ciclo = { diaFechamento: number; diaVencimento: number };
 
@@ -41,11 +41,4 @@ export function situacaoDaFatura(
   if (fatura > aberta) return 'futura';
   if (fatura === aberta) return 'aberta';
   return hoje > datasDaFatura(fatura, ciclo).vencimento ? 'vencida' : 'fechada';
-}
-
-/** Quanto do ciclo já passou, de 0 a 1. */
-export function andamentoDoCiclo(fatura: Competencia, ciclo: Ciclo, hoje: Dia): number {
-  const { abertura, fechamento } = datasDaFatura(fatura, ciclo);
-  const total = diasEntre(abertura, fechamento);
-  return Math.min(1, Math.max(0, diasEntre(abertura, hoje) / total));
 }

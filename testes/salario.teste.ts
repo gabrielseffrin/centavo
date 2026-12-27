@@ -40,7 +40,7 @@ describe('ciclo do salário', () => {
   });
 });
 
-describe('salário dia 10, cartão fecha dia 7 e vence dia 13', () => {
+describe('salário dia 10, cartão fecha dia 9 e vence dia 15', () => {
   const HOJE = '2026-12-22';
   let repo: Repositorio;
   let cartao: number;

@@ -4,6 +4,7 @@ import type { Dia } from '@/dominio/datas';
 import { MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
 import { semAcento } from '@/dominio/nota/palavras';
 import type { PosicaoLida } from '@/dominio/posicoes';
+import { documentoCurto, guardou, levouOSalario, pagouFatura, quemPagou, semCpf, sinalDaEntrada } from '@/dominio/textosDoBanco';
 
 /** O mesmo de `app.config.ts`: o Android barra qualquer outro. */
 export const ENDERECO = 'https://api.pluggy.ai';
@@ -147,18 +148,40 @@ const TALVEZ_GUARDADO = new RegExp(GUARDADO);
 const SO_GUARDADO = new RegExp(String.raw`^((SAIDA|APL|INT|INVEST[A-Z]*|TRANSF|TRANSFERENCIA|TBI|DEBITO|DEB|DEPOSITO|DEP|DINHEIRO|GUARDADO|RESERVADO|CC|PARA|NO|NA|EM|O|A) )*${GUARDADO}`);
 /** O Mercado Pago mostra a ida e a volta do cofrinho como saídas da conta. */
 const COFRINHO = /^DINHEIRO (RESERVADO|RETIRADO)\b/;
+/** Assim ele mostra o que passou pelo cofrinho a caminho de outro lugar. */
+const TALVEZ_COFRINHO = /^LIBERACAO DE DINHEIRO\b/;
 const OPERACOES_DE_GUARDAR = ['TRANSFERENCIA_SALDO_RESERVADO', 'RESGATE_APLIC_FINANCEIRA', 'RENDIMENTO_APLIC_FINANCEIRA'];
 
 function porQueFicaDeFora(t: Campos, noCartao: boolean, gasto: boolean): Transacao['motivo'] {
-  const descricao = semAcento(texto(t.description) ?? '');
-  if (noCartao) return !gasto && (t.operationType === 'PAGAMENTO_FATURA' || FATURA_NO_CARTAO.test(descricao)) ? 'fatura' : null;
+  const cru = texto(t.description) ?? '';
+  const descricao = semAcento(cru);
+  const operacao = texto(t.operationType);
+  if (noCartao) return !gasto && (operacao === 'PAGAMENTO_FATURA' || FATURA_NO_CARTAO.test(descricao)) ? 'fatura' : null;
   if (FATURA_NA_CONTA.test(descricao)) return 'fatura';
-  if (OPERACOES_DE_GUARDAR.includes(texto(t.operationType) ?? '') || (COFRINHO.test(descricao) && t.operationType !== 'SAQUE')) return 'guardado';
-  const [pagou, recebeu] = [campos(t.paymentData).payer, campos(t.paymentData).receiver]
-    .map((quem) => texto(campos(campos(quem).documentNumber).value)?.replace(/\D/g, ''));
-  if (pagou && pagou === recebeu) return 'transferencia';
+  if (OPERACOES_DE_GUARDAR.includes(operacao ?? '') || (COFRINHO.test(descricao) && operacao !== 'SAQUE') || guardou(cru)) return 'guardado';
+  if (levouOSalario(cru, operacao) || entreContasDaPessoa(t)) return 'transferencia';
   if (TALVEZ_FATURA.test(descricao)) return 'talvez-fatura';
-  return SO_GUARDADO.test(descricao) ? 'guardado' : TALVEZ_GUARDADO.test(descricao) ? 'talvez-guardado' : null;
+  const fatura = pagouFatura(cru);
+  if (fatura) return fatura;
+  return SO_GUARDADO.test(descricao) ? 'guardado' : TALVEZ_GUARDADO.test(descricao) || TALVEZ_COFRINHO.test(descricao) ? 'talvez-guardado' : null;
+}
+
+const quemEsta = (t: Campos, lado: 'payer' | 'receiver') => campos(campos(t.paymentData)[lado]);
+const documentoDe = (t: Campos, lado: 'payer' | 'receiver') => documentoCurto(texto(campos(quemEsta(t, lado).documentNumber).value));
+const entreContasDaPessoa = (t: Campos) => documentoDe(t, 'payer') !== null && documentoDe(t, 'payer') === documentoDe(t, 'receiver');
+
+/** O que rende menos que isto por vez é o centavo de cada dia: encheria a lista, e a aba Investimentos já mostra o total. */
+const RENDIMENTO_QUE_APARECE = 1000;
+
+/** Null para o rendimento de cada dia. */
+function lerEntrada(t: Campos, cru: string, valor: number): { descricao: string; motivo: Transacao['motivo'] } | null {
+  const { motivo, salario } = sinalDaEntrada(cru, texto(t.operationType));
+  if (motivo === 'rendeu') return valor < RENDIMENTO_QUE_APARECE ? null : { descricao: cru, motivo: 'guardado' };
+  if (motivo || salario) return { descricao: cru, motivo };
+  if (entreContasDaPessoa(t)) return { descricao: cru, motivo: 'propria' };
+  // O nome que vem à parte só serve quando o texto não traz nenhum.
+  const nome = quemPagou(cru) === '' ? texto(quemEsta(t, 'payer').name) : null;
+  return { descricao: nome ? `${cru} ${nome}` : cru, motivo: null };
 }
 
 function lerParcela(cartao: Campos, descricao: string): { parcela: number; parcelas: number; duvida: boolean } {
@@ -179,7 +202,7 @@ function lerParcela(cartao: Campos, descricao: string): { parcela: number; parce
 /** O número vem inteiro, com asteriscos ou só com o final. Com menos de quatro algarismos, não identifica nada. */
 const finalDoCartao = (cru: unknown) => /\d{4}$/.exec((texto(cru) ?? '').replace(/\D/g, ''))?.[0] ?? null;
 
-/** Null para o que não se lê, e para o que entra na conta: salário e Pix recebido não são compra. */
+/** Null para o que não se lê, e para o que ainda não caiu na conta: um salário previsto pode acabar em outro banco. */
 function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
   const [id, data, quantia] = [texto(t.id), diaNoBrasil(t.date), numero(t.amount)];
   const emReais = !texto(t.currencyCode) || t.currencyCode === 'BRL';
@@ -187,9 +210,12 @@ function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
   if (!id || !data || !quantia || valor === 0) return null;
   // No cartão, o gasto é positivo; na conta, é negativo.
   const gasto = t.type === 'DEBIT' || (t.type !== 'CREDIT' && quantia > 0 === noCartao);
-  if (!noCartao && !gasto) return null;
+  const naConta = !noCartao && !gasto;
   const cartao = noCartao ? campos(t.creditCardMetadata) : {};
-  const descricao = texto(t.description) ?? texto(t.descriptionRaw) ?? 'Compra';
+  const cru = texto(t.description) ?? texto(t.descriptionRaw) ?? (naConta ? 'Entrada' : 'Compra');
+  const entrada = naConta ? lerEntrada(t, semCpf(cru), valor) : null;
+  if (naConta && (!entrada || t.status === 'PENDING')) return null;
+  const descricao = entrada?.descricao ?? cru;
   const { parcela, parcelas, duvida } = noCartao && gasto ? lerParcela(cartao, descricao) : { parcela: 1, parcelas: 1, duvida: false };
   const pendente = t.status === 'PENDING';
 
@@ -206,7 +232,9 @@ function lerTransacao(t: Campos, noCartao: boolean): Transacao | null {
     id, tipo: gasto ? 'gasto' : 'receita', descricao, valor, data, compradaEm, parcela, parcelas, pendente,
     ramo: ramo ? String(ramo) : null,
     final: finalDoCartao(cartao.cardNumber),
-    motivo: porQueFicaDeFora(t, noCartao, gasto) ?? (semReais ? 'moeda' : duvida ? 'parcelas' : null),
+    operacao: noCartao ? null : texto(t.operationType),
+    documento: noCartao ? null : documentoDe(t, gasto ? 'receiver' : 'payer'),
+    motivo: (entrada ? entrada.motivo : porQueFicaDeFora(t, noCartao, gasto)) ?? (semReais ? 'moeda' : duvida ? 'parcelas' : null),
   };
 }
 

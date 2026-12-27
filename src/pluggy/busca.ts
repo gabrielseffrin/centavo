@@ -1,8 +1,11 @@
+import { regraDoCiclo } from '@/dados/panorama';
 import { BUSCA_DO_BANCO, type Conexao, type Repositorio } from '@/dados/repositorio';
 import { agrupar } from '@/dominio/comprasDoBanco';
 import { diaDeDate, type Dia } from '@/dominio/datas';
-import { somarDias } from '@/dominio/periodo';
+import { FOLGA_DO_SALARIO } from '@/dominio/entradas';
+import { periodoDoDia, somarDias } from '@/dominio/periodo';
 import { FalhaDaPluggy, Pluggy, type AvisoDeInvestimentos, type Situacao } from './api';
+import { separarTransferencias } from './compras';
 
 export const SITUACOES: Record<Situacao, string> = {
   'em-dia': 'Em dia',
@@ -14,8 +17,8 @@ export const SITUACOES: Record<Situacao, string> = {
   falhou: 'A última atualização falhou',
 };
 export const DOS_INVESTIMENTOS: Record<AvisoDeInvestimentos, string> = {
-  'sem-permissao': 'falta autorizar os investimentos. No site da Pluggy, autorize o banco de novo e marque investimentos. '
-    + 'Se o código da conexão mudar, adicione o novo em Ajustes, Conexão com o banco.',
+  'sem-permissao': 'falta autorizar os investimentos. No site da Pluggy, autorize de novo e marque investimentos. '
+    + 'Se o código mudar, adicione o novo em Conexão com o banco.',
   aprovar: 'falta aprovar os investimentos no app do banco.',
   // Também quando só uma aplicação falha, e as outras chegam em dia.
   limite: 'as consultas deste mês acabaram. O que parou de se atualizar volta no mês que vem.',
@@ -43,7 +46,7 @@ export async function ultimaBusca(repo: Repositorio): Promise<{ em: number | nul
   const [ultima, ligadas, chaves] = await Promise.all([guardada(repo), repo.contasLigadas(), repo.chavesDaPluggy()]);
   const em = ultima?.em ?? null;
   // O backup leva as contas, mas não as chaves.
-  if (ligadas.length > 0 && !chaves) return { em, problemas: ['Faltam as chaves da Pluggy neste aparelho, e as compras não chegam. Coloque de novo em Ajustes, Conexão com o banco.'] };
+  if (ligadas.length > 0 && !chaves) return { em, problemas: ['Faltam as chaves da Pluggy, e as compras não chegam. Toque para colocar.'] };
   const dasCompras = ultima?.problemas.filter((p) => p.de !== 'investimentos' && !p.semConta) ?? [];
   return { em, problemas: [...new Set(dasCompras.map((p) => p.texto))] };
 }
@@ -99,11 +102,11 @@ async function buscar(repo: Repositorio, agora: number, deNovo: boolean): Promis
       aviso = investimentos.aviso;
       const dadosDe = atualizadaEm?.toISOString() ?? null;
       const diaDosDados = atualizadaEm && diaDeDate(atualizadaEm);
-      const comNovidade = daConexao.filter((l) => deNovo || l.lidaEm === null || l.lidaEm !== dadosDe);
+      const comNovidade = daConexao.filter((l) => deNovo || l.lidaEm === null || l.lidaEm !== dadosDe || l.entradasDesde === '');
       const faltamInvestimentos = deNovo || conexao.investimentosLidosEm === null || conexao.investimentosLidosEm !== dadosDe;
       if (comNovidade.length === 0 && !faltamInvestimentos) return;
       const contas = await pluggy.contas(itemId);
-      for (const { contaId, desde, lidaEm } of comNovidade) {
+      for (const { contaId, desde, lidaEm, entradasDesde } of comNovidade) {
         const conta = contas.find((c) => c.id === contaId);
         if (!conta) {
           avisar('uma conta que entrava no Centavo não aparece mais. Escolha de novo em Conexão com o banco.', 'compras');
@@ -116,7 +119,9 @@ async function buscar(repo: Repositorio, agora: number, deNovo: boolean): Promis
           const transacoes = await pluggy.transacoes(contaId, inicio, conta.tipo === 'credito');
           // Na conta, o agendado vem como pendente, e no próprio dia ainda pode ser cancelado ou falhar.
           const jaFeitas = transacoes.filter((t) => conta.tipo === 'credito' || (t.pendente && diaDosDados ? t.data < diaDosDados : t.data <= hoje));
-          await repo.receberDoBanco(contaId, inicio, agrupar(jaFeitas), dadosDe);
+          const entramDe = entradasDesde === '' ? somarDias(periodoDoDia(hoje, regraDoCiclo(await repo.entradasFixas())).inicio, -FOLGA_DO_SALARIO) : entradasDesde;
+          const queValem = jaFeitas.filter((t) => conta.tipo === 'credito' || t.tipo === 'gasto' || !entramDe || t.data >= entramDe);
+          await repo.receberDoBanco(contaId, inicio, agrupar(queValem), dadosDe, entramDe);
         }, 'compras');
       }
       if (!faltamInvestimentos) return;
@@ -146,6 +151,7 @@ async function buscar(repo: Repositorio, agora: number, deNovo: boolean): Promis
       avisar(`${DOS_INVESTIMENTOS[aviso]}${complemento}`, 'investimentos', DA_PESSOA.includes(aviso));
     }
   }
+  if (ligadas.length > 0) await separarTransferencias(repo);
   // Durante a busca, a pessoa pode ter desligado um banco ou uma conta: o aviso dela não teria como sair depois.
   const [bancos, contas] = await Promise.all([repo.conexoes(), repo.contasLigadas()]);
   if (bancos.length === 0) return;

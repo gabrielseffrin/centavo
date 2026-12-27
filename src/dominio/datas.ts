@@ -1,3 +1,5 @@
+import { comMaiuscula } from './texto';
+
 /** Dia civil, "AAAA-MM-DD". Sem fuso: compra feita às 23h não pode mudar de dia. */
 export type Dia = string;
 /** Mês, "AAAA-MM". */
@@ -56,8 +58,7 @@ export function nomeDoMes(competencia: Competencia): string {
 
 /** Para títulos: "Dezembro de 2026". */
 export function mesPorExtenso(competencia: Competencia): string {
-  const nome = nomeDoMes(competencia);
-  return `${nome[0]!.toUpperCase()}${nome.slice(1)} de ${competencia.slice(0, 4)}`;
+  return `${comMaiuscula(nomeDoMes(competencia))} de ${competencia.slice(0, 4)}`;
 }
 
 export function diaCurto(dia: Dia): string {
@@ -66,6 +67,12 @@ export function diaCurto(dia: Dia): string {
 
 /** Para datas que podem estar a anos de distância: "10/02/2028". */
 export const diaCompleto = (dia: Dia): string => `${diaCurto(dia)}/${dia.slice(0, 4)}`;
+
+/** Para o começo de uma linha: "Hoje", "Ontem" ou 16/12. */
+export function diaBreve(dia: Dia, referencia: Dia = hoje()): string {
+  const distancia = diasEntre(dia, referencia);
+  return distancia === 0 ? 'Hoje' : distancia === 1 ? 'Ontem' : diaCurto(dia);
+}
 
 export function diaPorExtenso(dia: Dia, referencia: Dia = hoje()): string {
   const distancia = diasEntre(dia, referencia);

@@ -1,4 +1,5 @@
 import { File, Paths } from 'expo-file-system';
+import { noArquivo } from '@/dados/backupFeito';
 import type { Banco } from '@/dados/banco';
 import { VERSAO_DO_ESQUEMA, versaoDoBanco } from '@/dados/esquema';
 import type { Repositorio } from '@/dados/repositorio';
@@ -62,6 +63,7 @@ async function copiar(banco: Banco, senha: string): Promise<File> {
     await banco.execAsync(`SELECT sqlcipher_export('copia');`);
     // As chaves da Pluggy não saem do aparelho. `secure_delete` apaga também o espaço que elas ocupavam.
     await banco.execAsync('PRAGMA copia.secure_delete = ON; DELETE FROM copia.pluggy_chaves;');
+    await noArquivo(banco, 'copia', hoje());
     await banco.execAsync(`PRAGMA copia.user_version = ${await versaoDoBanco(banco)};`);
   } finally {
     await banco.execAsync('DETACH DATABASE copia;');
