@@ -63,7 +63,7 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
     try {
       await abrirSessao(chaves);
       await repo.guardarChavesDaPluggy(chaves);
-      // Sem esperar: o que falhar aparece em Do banco.
+      // Sem esperar: o que falhar aparece em Para conferir.
       buscarCompras(repo, true).catch(() => {});
       rascunhoDaPluggy.descartar();
       aoGuardar();
@@ -304,7 +304,7 @@ function Conta({ conta, conexaoId, ligadas, meios, daMesmaConexao }: {
   return (
     <>
       <Linha icone={TIPOS[conta.tipo].icone} titulo={conta.nome} detalhe={`${nome}. ${ligada && meio ? `Entra em ${meio.nome}` : 'Não entra no Centavo'}`}
-        aoTocar={() => setAberta(!aberta)} direita={<Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />} />
+        aoTocar={() => setAberta(!aberta)} aberta={aberta} />
       {aberta && servem.length === 0 ? (
         <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
           <Texto tipo="nota" cor="suave">{conta.tipo === 'credito' ? 'Cadastre este cartão no Centavo para as compras terem onde entrar.' : 'Cadastre esta conta no Centavo para o que sai e entra nela ter onde ficar.'}</Texto>

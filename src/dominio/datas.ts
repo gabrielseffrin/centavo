@@ -67,6 +67,12 @@ export function diaCurto(dia: Dia): string {
 /** Para datas que podem estar a anos de distância: "10/02/2028". */
 export const diaCompleto = (dia: Dia): string => `${diaCurto(dia)}/${dia.slice(0, 4)}`;
 
+/** Para o começo de uma linha: "Hoje", "Ontem" ou 16/12. */
+export function diaBreve(dia: Dia, referencia: Dia = hoje()): string {
+  const distancia = diasEntre(dia, referencia);
+  return distancia === 0 ? 'Hoje' : distancia === 1 ? 'Ontem' : diaCurto(dia);
+}
+
 export function diaPorExtenso(dia: Dia, referencia: Dia = hoje()): string {
   const distancia = diasEntre(dia, referencia);
   if (distancia === 0) return 'Hoje';

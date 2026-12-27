@@ -105,8 +105,8 @@ export function Tela({ children, topo = false, rodape }: { children: ReactNode; 
   );
 }
 
-/** `junto` é a continuação do bloco de cima. */
-export type Bloco = { chave: string; junto?: boolean; montar: () => ReactNode };
+/** `junto` é a continuação do bloco de cima. `colado` é outro pedaço da mesma cartela. */
+export type Bloco = { chave: string; junto?: boolean | 'colado'; montar: () => ReactNode };
 
 /**
  * A Tela para o que pode ter centenas de linhas: monta só os blocos perto da vista, e o app continua respondendo aos toques.
@@ -120,7 +120,7 @@ export function TelaDeBlocos({ antes, blocos, depois, rodape }: { antes: ReactNo
       <FlatList data={blocos} keyExtractor={(b) => b.chave} initialNumToRender={6} maxToRenderPerBatch={4} windowSize={7}
         contentContainerStyle={{ padding: espaco.m, paddingBottom: rodape ? espaco.m : espaco.xg + margens.bottom }}
         ListHeaderComponent={<View style={{ gap: espaco.g }}>{antes}</View>}
-        renderItem={({ item }) => <View style={{ paddingTop: item.junto ? espaco.p : espaco.g }}>{item.montar()}</View>}
+        renderItem={({ item }) => <View style={{ paddingTop: item.junto === 'colado' ? 0 : item.junto ? espaco.p : espaco.g }}>{item.montar()}</View>}
         ListFooterComponent={<View style={{ gap: espaco.g, paddingTop: espaco.g }}>{depois}</View>} />
       {rodape ? <View style={{ padding: espaco.m, paddingBottom: espaco.m + margens.bottom }}>{rodape}</View> : null}
     </View>
@@ -141,9 +141,10 @@ export function Secao({ titulo, acao, children }: { titulo?: string; acao?: Reac
   );
 }
 
-export function Cartela({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+/** `emenda`: a cartela é só um pedaço de outra, e continua para cima ou para baixo. */
+export function Cartela({ children, style, emenda }: { children: ReactNode; style?: StyleProp<ViewStyle>; emenda?: { acima: boolean; abaixo: boolean } }) {
   const cores = useCores();
-  return <View style={[estilos.cartela, { backgroundColor: cores.superficie }, style]}>{children}</View>;
+  return <View style={[estilos.cartela, { backgroundColor: cores.superficie }, emenda?.acima && estilos.emendaAcima, emenda?.abaixo && estilos.emendaAbaixo, style]}>{children}</View>;
 }
 
 type PropsDeBotao = {
@@ -151,11 +152,13 @@ type PropsDeBotao = {
   ocupado?: boolean; desativado?: boolean;
   /** Ao lado de uma linha, sem deixá-la mais alta. */
   justo?: boolean;
+  /** Sem a cor de destaque, para não disputar com as respostas. */
+  discreto?: boolean;
 };
 
-export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false, justo = false }: PropsDeBotao) {
+export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desativado = false, justo = false, discreto = false }: PropsDeBotao) {
   const cores = useCores();
-  const cor = tipo === 'cheio' ? cores.sobreAcento : tipo === 'perigo' ? cores.alerta : cores.acento;
+  const cor = discreto || (tipo === 'cheio' && desativado) ? cores.suave : tipo === 'cheio' ? cores.sobreAcento : tipo === 'perigo' ? cores.alerta : cores.acento;
   return (
     <Pressable
       accessibilityRole="button"
@@ -164,10 +167,11 @@ export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desati
       onPress={aoTocar}
       style={({ pressed }) => [
         estilos.botao, justo && estilos.botaoJusto,
-        tipo === 'cheio' && { backgroundColor: cores.acento },
-        { opacity: desativado ? 0.45 : pressed ? 0.75 : 1 },
+        // Desativado, o cheio continua legível: é nele que se lê o que falta preencher.
+        tipo === 'cheio' && { backgroundColor: desativado ? cores.linha : cores.acento },
+        { opacity: desativado && tipo !== 'cheio' ? 0.45 : pressed ? 0.75 : 1 },
       ]}>
-      {ocupado ? <ActivityIndicator color={cor} /> : <Text style={[TAMANHOS.forte, { color: cor }]}>{titulo}</Text>}
+      {ocupado ? <ActivityIndicator color={cor} /> : <Text numberOfLines={2} style={[TAMANHOS.forte, { color: cor, textAlign: 'center' }]}>{titulo}</Text>}
     </Pressable>
   );
 }
@@ -188,11 +192,12 @@ export function BotaoDeIcone({ nome, rotulo, aoTocar, desativado = false, cheio 
   );
 }
 
-export function Campo({ rotulo, erro, ...resto }: TextInputProps & { rotulo: string; erro?: string | null }) {
+/** `semRotulo`: o texto dentro do campo já basta, e o leitor de tela continua dizendo o nome. */
+export function Campo({ rotulo, erro, semRotulo = false, ...resto }: TextInputProps & { rotulo: string; erro?: string | null; semRotulo?: boolean }) {
   const cores = useCores();
   return (
     <View style={{ gap: 6 }}>
-      <Texto tipo="nota" cor="suave">{rotulo}</Texto>
+      {semRotulo ? null : <Texto tipo="nota" cor="suave">{rotulo}</Texto>}
       <TextInput
         accessibilityLabel={rotulo}
         placeholderTextColor={cores.suave}
@@ -251,18 +256,22 @@ export const CampoDeSenha = (props: ComponentProps<typeof Campo>) => (
 
 type Opcao<T> = { valor: T; rotulo: string; icone?: string };
 
-/** Escolha única em pílulas que quebram de linha. */
-export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher }: {
-  opcoes: Opcao<T>[]; valor: T | null; aoEscolher: (valor: T) => void;
+const PAUSA_AO_ABRIR_MS = 400;
+
+/** Escolha única em pílulas que quebram de linha. `aoAbrir` põe no fim a que mostra as outras. */
+export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher, aoAbrir }: {
+  opcoes: Opcao<T>[]; valor: T | null; aoEscolher: (valor: T) => void; aoAbrir?: () => void;
 }) {
   const cores = useCores();
+  // Ao abrir, outra opção cai no lugar da que foi tocada, e um toque duplo a escolheria.
+  const abriuEm = useRef(0);
   return (
     <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: espaco.p }}>
       {opcoes.map((o) => {
         const ativa = o.valor === valor;
         return (
           <Pressable key={o.valor} accessibilityRole="radio" accessibilityState={{ checked: ativa }}
-            onPress={() => aoEscolher(o.valor)}
+            onPress={() => { if (Date.now() - abriuEm.current > PAUSA_AO_ABRIR_MS) aoEscolher(o.valor); }}
             style={[estilos.pilula, {
               backgroundColor: ativa ? cores.acentoFraco : cores.superficie,
               borderColor: ativa ? cores.acento : cores.linha,
@@ -272,27 +281,36 @@ export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher }
           </Pressable>
         );
       })}
+      {aoAbrir ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Mais opções" onPress={() => { abriuEm.current = Date.now(); aoAbrir(); }}
+          style={({ pressed }) => [estilos.pilula, { backgroundColor: cores.superficie, borderColor: cores.linha, opacity: pressed ? 0.6 : 1 }]}>
+          <Texto tipo="nota">Mais</Texto>
+          <Icone nome="chevron-down" tamanho={18} />
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-export function Linha({ icone, titulo, linhasDoTitulo = 1, detalhe, alerta = false, direita, aoTocar }: {
-  icone?: string; titulo: string; linhasDoTitulo?: number; detalhe?: string; alerta?: boolean; direita?: ReactNode; aoTocar?: () => void;
+/** `aberta`, na linha que mostra ou esconde o resto ali mesmo: põe a seta e conta o estado ao leitor de tela. */
+export function Linha({ icone, titulo, linhasDoTitulo = 1, detalhe, alerta = false, direita, aberta, aoTocar }: {
+  icone?: string; titulo: string; linhasDoTitulo?: number; detalhe?: ReactNode; alerta?: boolean; direita?: ReactNode; aberta?: boolean; aoTocar?: () => void;
 }) {
   const conteudo = (
     <>
       {icone ? <Icone nome={icone} /> : null}
       <View style={{ flex: 1 }}>
         <Texto tipo="forte" numberOfLines={linhasDoTitulo}>{titulo}</Texto>
-        {detalhe ? <Texto tipo="nota" cor={alerta ? 'alerta' : 'suave'} numberOfLines={3}>{detalhe}</Texto> : null}
+        {detalhe ? <Texto tipo="nota" cor={alerta ? 'alerta' : 'suave'}>{detalhe}</Texto> : null}
       </View>
       {direita}
+      {aberta === undefined ? null : <Icone nome={aberta ? 'chevron-up' : 'chevron-down'} />}
     </>
   );
   // Um Pressable, mesmo desativado, esconderia do leitor de tela os botões que estão em `direita`.
   if (!aoTocar) return <View style={estilos.linha}>{conteudo}</View>;
   return (
-    <Pressable accessibilityRole="button" onPress={aoTocar}
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: aberta }} onPress={aoTocar}
       style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
       {conteudo}
     </Pressable>
@@ -369,8 +387,10 @@ export function Barra({ fracao, cor = 'suave' }: { fracao: number; cor?: keyof C
 const estilos = StyleSheet.create({
   linhaEntre: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cartela: { borderRadius: raio, paddingHorizontal: espaco.m, paddingVertical: espaco.p },
+  emendaAcima: { borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: 0 },
+  emendaAbaixo: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, paddingBottom: 0 },
   botao: { minHeight: 52, borderRadius: raio, alignItems: 'center', justifyContent: 'center', paddingHorizontal: espaco.m },
-  botaoJusto: { minHeight: 48, paddingHorizontal: espaco.p, marginRight: -espaco.p },
+  botaoJusto: { minHeight: 48, minWidth: 48, paddingHorizontal: espaco.p, marginRight: -espaco.p },
   botaoDeIcone: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   iconeCheio: { width: 60, height: 52, borderRadius: raio },
   campo: { minHeight: 50, borderRadius: raio, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12 },

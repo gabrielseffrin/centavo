@@ -55,8 +55,7 @@ export function ParaResponder({ perguntas }: { perguntas: Pergunta[] }) {
         </View>
       ))}
       {resto.length > 0 ? (
-        <Linha linhasDoTitulo={2} titulo={todas ? 'Mostrar menos' : `Mais ${resto.length} para responder`} aoTocar={() => setTodas(!todas)}
-          direita={<Icone nome={todas ? 'chevron-up' : 'chevron-down'} />} />
+        <Linha linhasDoTitulo={2} titulo={todas ? 'Mostrar menos' : `Mais ${resto.length} para responder`} aoTocar={() => setTodas(!todas)} aberta={todas} />
       ) : null}
     </Cartela>
   );

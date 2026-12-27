@@ -43,7 +43,7 @@ function Janela({ titulo, texto, opcoes }: Pergunta) {
         {/* Com mais de uma resposta, uma embaixo da outra: lado a lado, a última cairia sozinha para a linha de baixo. */}
         <View style={opcoes.length > 1 ? estilos.empilhadas : estilos.respostas}>
           {[...opcoes.toReversed().map((opcao) => <Botao justo key={opcao} titulo={opcao} tipo="vazado" aoTocar={() => responder(opcao)} />),
-            <Botao justo key="" titulo="Cancelar" tipo="vazado" aoTocar={() => responder(null)} />]}
+            <Botao justo discreto key="" titulo="Cancelar" tipo="vazado" aoTocar={() => responder(null)} />]}
         </View>
       </View>
     </View>

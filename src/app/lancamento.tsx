@@ -1,15 +1,16 @@
 import { router, Stack, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { comoPagamentoDe, contaDoGasto, nomeDaOcorrencia, ocorrenciaDe } from '@/dados/contas';
 import { aceitar, emAberto, type Candidato } from '@/dados/entradas';
 import { rascunho, type RascunhoDeLancamento } from '@/dados/rascunho';
 import {
   cobraDepois, ehCartao, ehConta, ehConvenio, MUDOU_NO_BANCO, type Cartao, type Categoria, type Cobranca, type ContaGravada, type Convenio, type DadosDoLancamento, type EntradaFixa,
-  type EntradaRecebida, type Lancamento, type Meio, type Pessoa,
+  type EntradaRecebida, type Lancamento, type Meio, type Pessoa, type Repositorio,
 } from '@/dados/repositorio';
 import { parecidos, type Lancado } from '@/dominio/comprasDoBanco';
-import { competenciaDoDia, diaCurto, diaNoMes, diaPorExtenso, hoje, type Competencia, type Dia } from '@/dominio/datas';
+import { competenciaDoDia, diaCurto, diaNoMes, diaPorExtenso, hoje, somarMeses, type Competencia, type Dia } from '@/dominio/datas';
+import { categoriasDaFrente, juntarDetalhes, quandoFoi } from '@/dominio/detalhes';
 import { dividirEmParcelas, formatarReais, MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { diaDoPagamento, mesDoDesconto, somarDias } from '@/dominio/periodo';
@@ -18,8 +19,8 @@ import { enviarLeitura } from '@/nota/relatorio';
 import { comoParteDe, compraParaLancar, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
-import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { avisar, avisoCurto, confirmar, mensagemDe } from '@/ui/avisos';
+import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { Candidatos, ContasQuePaga, perguntarSeE } from '@/ui/Candidatos';
 import { EscolhaDeDono } from '@/ui/Dono';
 import { escolherDia } from '@/ui/escolherDia';
@@ -34,10 +35,10 @@ export default function TelaDeLancamento() {
    */
   const { id, foto, compra: compraId, conta: contaId, mes } = useLocalSearchParams<{ id?: string; foto?: string; compra?: string; conta?: string; mes?: Competencia }>();
   const carregado = useConsulta(async (r) => {
-    const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, pessoas, donos, donoGravado, contas] = await Promise.all([
+    const [ativos, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, pessoas, donos, donoGravado, contas, usos] = await Promise.all([
       r.meios(), r.categorias(), id ? r.lancamento(Number(id)) : null, r.preferencia('ultimo-meio'),
       r.entradasFixas(), r.entradasRecebidas(), id ? r.cobrancaGravada(Number(id)) : null, r.pessoas(), r.donosDosFinais(),
-      id ? r.donoGravado(Number(id)) : null, r.contasFixas(),
+      id ? r.donoGravado(Number(id)) : null, r.contasFixas(), usosDeAntes(r),
     ]);
     const conta = contas.find((c) => c.id === Number(contaId));
     // Uma compra continua podendo ser corrigida depois que o cartão ou o convênio dela saiu da lista.
@@ -45,7 +46,7 @@ export default function TelaDeLancamento() {
     const meios = arquivado ? [...ativos, arquivado] : ativos;
     const compra = compraId ? await compraParaLancar(r, Number(compraId)) : null;
     const ligada = compra?.lancamentoId ? await r.lancamento(compra.lancamentoId) : null;
-    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado, contas, aPagar: conta && mes ? { conta, mes } : null };
+    return { meios, categorias, existente, ultimoMeio: Number(ultimoMeio) || null, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado, contas, usos, aPagar: conta && mes ? { conta, mes } : null };
   }, [id, compraId, contaId, mes]);
 
   return (
@@ -58,12 +59,12 @@ export default function TelaDeLancamento() {
 }
 
 /** `compra` veio do banco, e `ligada` é o lançamento que ela já tem. `aPagar` é a conta fixa que a pessoa disse que já pagou. */
-function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado, contas, aPagar }: {
+function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, recebidas, cobranca, compra, ligada, pessoas, donos, donoGravado, contas, usos, aPagar }: {
   id: number | null; meios: Meio[]; categorias: Categoria[]; existente: Lancamento | null; ultimoMeio: number | null;
   entradas: EntradaFixa[]; recebidas: EntradaRecebida[]; cobranca: Cobranca | null; compra: CompraParaLancar | null; ligada: Lancamento | null;
   pessoas: Pessoa[]; donos: { meioId: number; final: string; donoId: number | null }[];
   donoGravado: { final: string | null; escolhido: number } | null;
-  contas: ContaGravada[]; aPagar: { conta: ContaGravada; mes: Competencia } | null;
+  contas: ContaGravada[]; usos: Map<number, number>; aPagar: { conta: ContaGravada; mes: Competencia } | null;
 }) {
   const repo = useRepositorio();
   const navegacao = useNavigation();
@@ -80,6 +81,10 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   });
   const { dados, nota, conferir } = emEdicao;
   const [mudouOMes, setMudouOMes] = useState(false);
+  const [tipoAoAbrir] = useState(dados.tipo);
+  // O que a foto ou o banco deixou em dúvida não pode ficar escondido.
+  const [detalhes, setDetalhes] = useState(!!(conferir.data || conferir.parcelas));
+  const [todas, setTodas] = useState(false);
   /** A entrada do banco é a parte desta pessoa no cartão, e não receita. */
   const [parteDe, setParteDe] = useState<Pessoa | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -128,6 +133,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   const daVez = categorias.filter((c) => (estorno ? c.tipo === 'gasto' || c.nome === 'Estorno' || c.id === (existente ?? aoAbrir?.dados)?.categoriaId : c.tipo === dados.tipo));
   // Quem troca entre gasto e receita pode ter deixado escolhida uma que não é deste tipo.
   const categoria = daVez.find((c) => c.id === dados.categoriaId);
+  const { frente, temMais } = categoriasDaFrente(daVez, usos, dados.categoriaId);
   const entrada = aoAbrir && emAberto(aoAbrir) ? aoAbrir : null;
   const comoParte = useConsulta(async (r) => (entrada && parteDe ? { pessoaId: parteDe.id, opcoes: await comoParteDe(r, entrada, parteDe.id) } : null), [entrada, parteDe]);
   // Trocar de meio ou de tipo não apaga o número lido ou escolhido: ele só não vale onde não há parcelas.
@@ -183,7 +189,10 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       prontos.contaFixa = ocorrenciaDe(parecida);
       prontos.categoriaId ??= parecida.conta.categoriaId;
     }
-    await sairDepoisDe(() => gravar(prontos));
+    await sairDepoisDe(async () => {
+      await gravar(prontos);
+      if (id === null && meio) avisoCurto(cobrado?.lancado ?? `Lançado em ${meio.nome}`);
+    });
   }
 
   async function gravar(prontos: DadosDoLancamento) {
@@ -261,47 +270,65 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     );
   }
 
-  function linhaDoCartao({ ciclo }: Cartao) {
+  /** Quando sai do bolso: `resumo` é o da linha fechada, e `lancado`, o do aviso depois de salvar. */
+  type Cobrado = { icone: string; titulo: string; detalhe?: string; direita?: ReactNode; resumo?: string; lancado?: string };
+
+  function noCartao({ ciclo }: Cartao): Cobrado {
     const diaCom = (ajuste: number) => datasDaFatura(faturaDaCompra(dados.data, ciclo, ajuste), ciclo).vencimento;
     const vencimento = gravada ? datasDaFatura(gravada.mes, ciclo).vencimento : diaCom(dados.ajusteFatura);
-    return (
-      <Linha icone="receipt-outline" titulo={`Fatura vence ${diaCurto(vencimento)}`}
-        detalhe={dados.ajusteFatura === 0 ? 'Mude se o banco pôs em outra' : 'Ajustada por você'}
-        direita={setas(vencimento, diaCom, 'Fatura anterior', 'Próxima fatura')} />
-    );
+    const qual = `${parcelas > 1 ? 'primeira fatura' : 'fatura'} vence ${diaCurto(vencimento)}`;
+    const ajustada = dados.ajusteFatura !== 0;
+    return {
+      icone: 'receipt-outline', titulo: `${qual[0]!.toUpperCase()}${qual.slice(1)}`, detalhe: ajustada ? 'Ajustada por você' : undefined,
+      direita: setas(vencimento, diaCom, 'Fatura anterior', 'Próxima fatura'), resumo: `${qual}${ajustada ? ', ajustada por você' : ''}`,
+      lancado: parcelas > 1 ? `Lançado. A primeira fatura vence ${diaCurto(vencimento)}` : `${estorno ? 'Estorno lançado' : 'Lançado'} na fatura de ${diaCurto(vencimento)}`,
+    };
   }
 
-  function linhaDoConvenio({ desconto: { doMeuSalario, entradaId, diaFechamento } }: Convenio) {
+  function noConvenio({ desconto: { doMeuSalario, entradaId, diaFechamento } }: Convenio): Cobrado {
+    const icone = 'briefcase-outline';
     const jaCaiu = 'Esse já caiu: o valor recebido não muda';
+    const primeira = parcelas > 1;
+    const doSalario = (dia: Dia, caiu = false) => [primeira && 'a primeira', caiu ? 'no' : dados.tipo === 'gasto' ? 'sai do' : 'volta no', `salário de ${diaCurto(dia)}${caiu ? ', que já caiu' : ''}`].filter(Boolean).join(' ');
+    const salarioDe = (dia: Dia) => `${primeira ? 'Primeira no salário' : 'Salário'} de ${diaCurto(dia)}`;
     if (gravada?.descontadaEm) {
-      return <Linha icone="briefcase-outline" titulo={`Salário de ${diaCurto(gravada.descontadaEm)}`} detalhe={jaCaiu} />;
+      return { icone, titulo: salarioDe(gravada.descontadaEm), detalhe: jaCaiu, resumo: doSalario(gravada.descontadaEm, true) };
     }
     if (!gravada && !doMeuSalario) {
-      return <Linha icone="briefcase-outline" titulo="Descontado de outra pessoa" detalhe="Fica no histórico e não mexe na sua sobra" />;
+      return { icone, titulo: 'Descontado de outra pessoa', detalhe: 'Fica no histórico e não mexe na sua sobra', resumo: 'descontado de outra pessoa' };
     }
     const doConvenio = entradas.find((e) => e.id === entradaId);
     const salario = gravada ? entradas.find((e) => e.id === gravada.entradaId) : doConvenio;
-    if (!salario) {
-      return <Linha icone="briefcase-outline" titulo="Falta dizer de qual salário sai" detalhe="Escolha em Ajustes, Convênio. Até lá, fica só no histórico." />;
-    }
+    if (!salario) return { icone, titulo: 'Falta dizer de qual salário sai', detalhe: 'Toque para escolher. Até lá, fica só no histórico.' };
     const mesCom = (pagador: EntradaFixa, ajuste: number) =>
       mesDoDesconto(dados.data, pagador, diaFechamento, ajuste, recebidas.filter((r) => r.entradaId === pagador.id));
     const mes = gravada?.mes ?? mesCom(salario, dados.ajusteFatura);
     const dia = diaDoPagamento(mes, salario);
-    const detalhe = dados.ajusteFatura !== 0 ? 'Ajustado por você'
-      : `Mude se a empresa ${dados.tipo === 'gasto' ? 'descontar' : 'devolver'} em outro`;
-    return (
-      <Linha icone="briefcase-outline" titulo={`Salário de ${diaCurto(dia)}`}
-        detalhe={recebidas.some((r) => r.entradaId === salario.id && r.mes === mes) ? jaCaiu : detalhe}
-        direita={doConvenio && setas(dia, (ajuste) => diaDoPagamento(mesCom(doConvenio, ajuste), doConvenio), 'Salário anterior', 'Próximo salário')} />
-    );
+    const ajustado = dados.ajusteFatura !== 0;
+    const caiu = recebidas.some((r) => r.entradaId === salario.id && r.mes === mes);
+    return {
+      icone, titulo: salarioDe(dia), resumo: `${doSalario(dia, caiu)}${ajustado ? ', ajustado por você' : ''}`,
+      detalhe: caiu ? jaCaiu : ajustado ? 'Ajustado por você' : undefined,
+      direita: doConvenio && setas(dia, (ajuste) => diaDoPagamento(mesCom(doConvenio, ajuste), doConvenio), 'Salário anterior', 'Próximo salário'),
+    };
   }
+
+  const cobrado = cartao ? noCartao(cartao) : convenio ? noConvenio(convenio) : null;
+
+  const repete = podeSerConta && dados.contaFixa === 'nova';
+  const foraDoSaldo = meio?.tipo === 'vale' && dados.data < meio.criadoEm && 'antes do cadastro: não muda o saldo';
+  // No crédito, o estorno é raro e fica nos detalhes. Na conta, é daqui que se anota o que entrou.
+  const tipoAVista = !meio || !cobraDepois(meio) || tipoAoAbrir === 'receita';
+  const escolhaDoTipo = (
+    <Escolha valor={dados.tipo} aoEscolher={(tipo) => mudar({ tipo })}
+      opcoes={[{ valor: 'gasto', rotulo: 'Gasto' }, { valor: 'receita', rotulo: cartao || convenio ? 'Estorno' : meio?.tipo === 'vale' ? 'Recarga' : 'Receita' }]} />
+  );
 
   if (meios.length === 0) {
     return (
       <Tela>
-        <Texto>Antes de lançar, cadastre o cartão ou a conta que você usa para pagar.</Texto>
-        <Botao titulo="Cadastrar" aoTocar={() => router.replace('/meio/editar')} />
+        <Texto>Adicione antes o cartão ou a conta com que você paga.</Texto>
+        <Botao titulo="Adicionar" aoTocar={() => router.replace('/meio/editar')} />
       </Tela>
     );
   }
@@ -331,7 +358,8 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={() => void salvar()} ocupado={ocupado} desativado={dados.valor === 0 || !meio} />}>
+    <Tela rodape={<Botao aoTocar={() => void salvar()} ocupado={ocupado} desativado={dados.valor === 0 || !meio}
+      titulo={dados.valor === 0 ? 'Falta o valor' : !meio ? 'Falta o cartão ou a conta' : id === null ? `Salvar em ${meio.nome}` : 'Salvar'} />}>
       {avulso ? (
         <Stack.Screen options={{
           headerRight: () => (
@@ -342,7 +370,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       ) : null}
       {nota ? (
         <Texto tipo="nota" cor={falta ? 'alerta' : 'suave'}>
-          {falta ? `Lido da foto. Falta conferir: ${falta}.` : 'Lido da foto. Confira com o papel antes de salvar.'}
+          {falta ? `Lido da foto. Falta conferir: ${falta}.` : 'Lido da foto. Confira com o papel.'}
         </Texto>
       ) : null}
       {compra ? (
@@ -351,9 +379,6 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
             ? ` Já ${compra.tipo === 'gasto' ? 'está ligada' : 'está ligado'} a ${ligada.descricao}, ${formatarReais(ligada.valor)} em ${diaCurto(ligada.data)}. Salvar aqui cria outro lançamento.` : ''}`}
         </Texto>
       ) : null}
-      <Escolha valor={dados.tipo} aoEscolher={(tipo) => mudar({ tipo })}
-        opcoes={[{ valor: 'gasto', rotulo: 'Gasto' }, { valor: 'receita', rotulo: cartao || convenio ? 'Estorno' : meio?.tipo === 'vale' ? 'Recarga' : 'Receita' }]} />
-
       <View style={{ gap: espaco.p }}>
         <CampoDeValor valor={dados.valor} aoMudar={(valor) => mudar({ valor })}
           jaAberto={id === null && dados.valor === 0 && !conferir.valor?.opcoes.length} />
@@ -383,8 +408,13 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         </Cartela>
       ))}
 
+      <Secao titulo={estorno ? 'Categoria da compra devolvida' : undefined}>
+        <Escolha valor={dados.categoriaId} aoEscolher={(c) => mudar({ categoriaId: c === dados.categoriaId ? null : c })}
+          opcoes={(todas ? daVez : frente).map((c) => ({ valor: c.id, rotulo: c.nome, icone: c.icone }))} aoAbrir={temMais && !todas ? () => setTodas(true) : undefined} />
+      </Secao>
+
       <View style={{ gap: espaco.p }}>
-        <Campo rotulo="Descrição" placeholder="Onde ou o quê" value={dados.descricao} maxLength={80}
+        <Campo semRotulo rotulo="Descrição" placeholder="Onde ou o quê (opcional)" value={dados.descricao} maxLength={80}
           onChangeText={(descricao) => mudar({ descricao })} />
         <AvisoDeDuvida de={conferir.descricao} atual={dados.descricao} aoEscolher={(descricao) => mudar({ descricao })} />
       </View>
@@ -392,37 +422,8 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
       <Secao titulo={dados.tipo === 'gasto' ? 'Pago com' : 'Recebido em'}>
         <Escolha valor={dados.meioId} aoEscolher={escolherMeio} opcoes={meios.map((m) => ({ valor: m.id, rotulo: m.nome }))} />
         <AvisoDeDuvida de={conferir.meioId ?? (meio ? undefined : { texto: 'Escolha com o que lançar.', opcoes: [] })} atual={dados.meioId} />
+        {tipoAVista ? escolhaDoTipo : null}
       </Secao>
-
-      <Cartela>
-        <Linha icone="calendar-outline" titulo={diaPorExtenso(dados.data)}
-          detalhe={meio?.tipo === 'vale' && dados.data < meio.criadoEm ? 'Antes do cadastro: não muda o saldo' : dados.tipo === 'receita' && !cartao && !convenio ? 'Dia em que caiu' : 'Data da compra'}
-          aoTocar={() => escolherDia(dados.data, (data) => mudar({ data }))} />
-        <AvisoDeDuvida de={conferir.data} atual={dados.data} mostrar={(data) => diaPorExtenso(data)} aoEscolher={(data) => mudar({ data })} />
-        {parcelavel ? (
-          <>
-            <Linha icone="layers-outline" titulo={parcelas === 1 ? 'À vista' : `Em ${parcelas}x`}
-              detalhe={parcelas > 1 ? `${formatarReais(dividirEmParcelas(dados.valor, parcelas).at(-1)!)} por mês` : 'Parcelas'}
-              direita={
-                <View style={{ flexDirection: 'row' }}>
-                  <BotaoDeIcone nome="remove" rotulo="Menos parcelas" aoTocar={() => mudar({ parcelas: Math.max(1, parcelas - 1) })} />
-                  <BotaoDeIcone nome="add" rotulo="Mais parcelas" aoTocar={() => mudar({ parcelas: Math.min(MAXIMO_DE_PARCELAS, parcelas + 1) })} />
-                </View>
-              } />
-            <AvisoDeDuvida de={conferir.parcelas} atual={parcelas} mostrar={(n) => (n === 1 ? 'À vista' : `${n}x`)} aoEscolher={(n) => mudar({ parcelas: n })} />
-          </>
-        ) : null}
-        {cartao ? linhaDoCartao(cartao) : null}
-        {convenio ? linhaDoConvenio(convenio) : null}
-        {!podeSerConta ? null : daConta && nomeDaConta ? (
-          <Linha icone="repeat-outline" titulo={nomeDaOcorrencia(nomeDaConta, daConta.mes)} detalhe="Conta fixa"
-            direita={<Botao titulo="Não é" tipo="vazado" aoTocar={naoEhDaConta} />} />
-        ) : (
-          <Linha icone="repeat-outline" titulo="Repete todo mês"
-            detalhe={dados.contaFixa === 'nova' ? `Conta fixa, todo dia ${Number(dados.data.slice(8))}. Dá para mudar na Carteira` : 'Vira conta fixa: sai da sobra antes de vencer'}
-            direita={<Interruptor rotulo="Repete todo mês" ligado={dados.contaFixa === 'nova'} aoMudar={(sim) => mudar({ contaFixa: sim ? 'nova' : existente?.contaFixaId ? null : undefined })} />} />
-        )}
-      </Cartela>
 
       {cartao && podemSer.length > 0 ? (
         <Secao titulo="De quem é">
@@ -431,21 +432,70 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         </Secao>
       ) : null}
 
-      <Secao titulo={estorno ? 'Categoria da compra devolvida' : 'Categoria'}>
-        <Escolha valor={dados.categoriaId} aoEscolher={(c) => mudar({ categoriaId: c === dados.categoriaId ? null : c })}
-          opcoes={daVez.map((c) => ({ valor: c.id, rotulo: c.nome, icone: c.icone }))} />
-      </Secao>
+      <Cartela>
+        <Linha icone="calendar-outline" titulo={quandoFoi(dados.data, parcelavel ? parcelas : null, dados.valor, hoje())} linhasDoTitulo={3} aberta={detalhes} aoTocar={() => setDetalhes(!detalhes)}
+          detalhe={juntarDetalhes([foraDoSaldo, !tipoAVista && estorno && 'estorno', cobrado?.resumo, repete && 'repete todo mês'])} />
+        {detalhes ? (
+          <View style={{ gap: espaco.p, paddingBottom: espaco.p }}>
+            <Texto tipo="nota" cor="suave">{dados.tipo === 'receita' && !cartao && !convenio ? 'Dia em que caiu' : 'Dia da compra'}</Texto>
+            <EscolhaDoDia dia={dados.data} aoEscolher={(data) => mudar({ data })} />
+            <AvisoDeDuvida de={conferir.data} atual={dados.data} mostrar={(data) => diaPorExtenso(data)} aoEscolher={(data) => mudar({ data })} />
+            {parcelavel ? (
+              <>
+                <Linha icone="layers-outline" titulo={parcelas === 1 ? 'À vista' : `Em ${parcelas}x`}
+                  detalhe={parcelas > 1 ? `${formatarReais(dividirEmParcelas(dados.valor, parcelas).at(-1)!)} por mês` : undefined}
+                  direita={
+                    <View style={{ flexDirection: 'row' }}>
+                      <BotaoDeIcone nome="remove" rotulo="Menos parcelas" aoTocar={() => mudar({ parcelas: Math.max(1, parcelas - 1) })} />
+                      <BotaoDeIcone nome="add" rotulo="Mais parcelas" aoTocar={() => mudar({ parcelas: Math.min(MAXIMO_DE_PARCELAS, parcelas + 1) })} />
+                    </View>
+                  } />
+                <Escolha valor={parcelas} aoEscolher={(n) => mudar({ parcelas: n })} opcoes={PARCELAS_COMUNS.map((n) => ({ valor: n, rotulo: n === 1 ? 'À vista' : `${n}x` }))} />
+                <AvisoDeDuvida de={conferir.parcelas} atual={parcelas} mostrar={(n) => (n === 1 ? 'À vista' : `${n}x`)} aoEscolher={(n) => mudar({ parcelas: n })} />
+              </>
+            ) : null}
+            {cobrado?.resumo ? <Linha {...cobrado} linhasDoTitulo={2} /> : null}
+            {podeSerConta && !nomeDaConta ? (
+              <Linha icone="repeat-outline" titulo="Repete todo mês" detalhe={repete ? `Conta fixa, todo dia ${Number(dados.data.slice(8))}` : 'Vira conta fixa'}
+                direita={<Interruptor rotulo="Repete todo mês" ligado={repete} aoMudar={(sim) => mudar({ contaFixa: sim ? 'nova' : existente?.contaFixaId ? null : undefined })} />} />
+            ) : null}
+            {tipoAVista ? null : escolhaDoTipo}
+          </View>
+        ) : null}
+        {cobrado && !cobrado.resumo ? <Linha {...cobrado} linhasDoTitulo={2} alerta direita={<Icone nome="chevron-forward" />} aoTocar={() => router.navigate('/convenio')} /> : null}
+        {podeSerConta && daConta && nomeDaConta ? (
+          <Linha icone="repeat-outline" titulo={nomeDaOcorrencia(nomeDaConta, daConta.mes)} detalhe="Conta fixa"
+            direita={<Botao titulo="Não é" tipo="vazado" aoTocar={naoEhDaConta} />} />
+        ) : null}
+      </Cartela>
 
       {id !== null ? <Botao titulo="Apagar lançamento" tipo="perigo" aoTocar={remover} desativado={ocupado} /> : null}
       {compra?.situacao === 'nova' ? <Botao titulo="Deixar de fora" tipo="vazado" aoTocar={() => void sairDepoisDe(() => repo.deixarDeFora(compra.id))} desativado={ocupado} /> : null}
 
       {nota && VERSAO_DE_TESTE ? (
         <Secao titulo="A leitura saiu errada?">
-          <Texto tipo="nota" cor="suave">Corrija acima e envie para melhorar o app. Vai o texto do papel, sem CPF, chave da nota e final do cartão. Nomes podem aparecer. A foto não vai.</Texto>
+          <Texto tipo="nota" cor="suave">Corrija acima e envie. Vai o texto do papel, sem a foto, o CPF, a chave e o final do cartão. Nomes podem aparecer.</Texto>
           <Botao titulo="Enviar esta leitura" tipo="vazado" aoTocar={() => void enviar()} />
         </Secao>
       ) : null}
     </Tela>
+  );
+}
+
+const PARCELAS_COMUNS = [1, 2, 3, 6, 10, 12];
+
+/** Os três meses encerrados: durante o mês, as categorias da frente ficam no mesmo lugar. */
+function usosDeAntes(repo: Repositorio): Promise<Map<number, number>> {
+  const mes = competenciaDoDia(hoje());
+  return repo.usoDasCategorias(`${somarMeses(mes, -3)}-01`, `${mes}-01`);
+}
+
+function EscolhaDoDia({ dia, aoEscolher }: { dia: Dia; aoEscolher: (dia: Dia) => void }) {
+  const [agora, ontem] = [hoje(), somarDias(hoje(), -1)];
+  const outro = dia !== agora && dia !== ontem;
+  return (
+    <Escolha valor={outro ? 'outro' : dia} aoEscolher={(d) => (d === 'outro' ? escolherDia(dia, aoEscolher) : aoEscolher(d))}
+      opcoes={[{ valor: agora, rotulo: 'Hoje' }, { valor: ontem, rotulo: 'Ontem' }, { valor: 'outro', rotulo: outro ? diaPorExtenso(dia) : 'Outro dia', icone: 'calendar-outline' }]} />
   );
 }
 

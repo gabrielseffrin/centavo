@@ -1485,6 +1485,13 @@ export class Repositorio {
        ORDER BY l.id DESC`, []);
   }
 
+  /** Quantas vezes cada categoria foi usada. `ate` fica de fora. */
+  async usoDasCategorias(de: Dia, ate: Dia): Promise<Map<number, number>> {
+    const linhas = await this.banco.getAllAsync<{ id: number; vezes: number }>(
+      'SELECT categoria_id AS id, count(*) AS vezes FROM lancamentos WHERE data >= ? AND data < ? AND categoria_id IS NOT NULL GROUP BY categoria_id', [de, ate]);
+    return new Map(linhas.map(({ id, vezes }) => [id, vezes]));
+  }
+
   /** A categoria de cada lançamento que o banco também mostra, inclusive o pagamento de conta fixa. */
   async categoriasDoQueVeioDoBanco(): Promise<Map<number, number>> {
     const linhas = await this.banco.getAllAsync<{ id: number; categoriaId: number }>(
@@ -1506,13 +1513,14 @@ export class Repositorio {
     });
   }
 
-  /** Pula as que mudaram entre a tela aparecer e a pessoa confirmar: continuam na lista, para ela ver. */
-  lancarNovas(compras: { id: number; dados: DadosDoLancamento }[]): Promise<void> {
+  /** Pula as que mudaram entre a tela aparecer e a pessoa confirmar: continuam na lista, para ela ver. Devolve quantas lançou. */
+  lancarNovas(compras: { id: number; dados: DadosDoLancamento }[]): Promise<number> {
     return this.escrever(async (banco) => {
       const novas = await lerCompras(banco, `WHERE situacao = 'nova' AND motivo IS NULL`);
       const iguais = compras.filter(({ id, dados }) => novas.some((n) => n.id === id && n.valor === dados.valor && n.dia === dados.data));
       for (const { id, dados } of iguais) await this.inserirDoBanco(banco, id, dados);
       await aplicarDonos(banco);
+      return iguais.length;
     });
   }
 

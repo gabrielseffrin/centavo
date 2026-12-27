@@ -42,6 +42,13 @@ const ver = async (mes: string, agora = '2026-12') => {
 };
 
 describe('gastos por mês', () => {
+  it('conta quantas vezes cada categoria foi usada, sem o último dia', async () => {
+    for (const data of ['2026-11-01', '2026-11-30', '2026-12-01', '2026-10-31']) await lancar({ data });
+    await lancar({ data: '2026-11-15', categoria: 'Lazer' });
+    await lancar({ data: '2026-11-15', categoria: 'não existe' });
+    expect(await repo.usoDasCategorias('2026-11-01', '2026-12-01')).toEqual(new Map([[categoria.get('Mercado'), 2], [categoria.get('Lazer'), 1]]));
+  });
+
   it('conta no mês da compra, mesmo que a fatura vença depois', async () => {
     await lancar({ data: '2026-12-30', valor: 5000 });
     expect(await ver('2026-12')).toMatchObject({ total: 5000, categorias: [['Mercado', 5000, null, null]] });

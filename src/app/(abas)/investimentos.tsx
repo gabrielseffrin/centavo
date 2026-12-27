@@ -169,7 +169,7 @@ function Iguais({ iguais, diaDoBanco, agora }: { iguais: DoBanco[]; diaDoBanco: 
   return (
     <>
       <Linha icone={iconeDaPosicao(p)} titulo={p.nome} detalhe={`${iguais.length} aplicações`} aoTocar={() => setAte(ate > 0 ? 0 : IGUAIS_POR_VEZ)}
-        direita={<><Dinheiro tipo="forte" valor={somar(iguais)} /><Icone nome={ate > 0 ? 'chevron-up' : 'chevron-down'} /></>} />
+        aberta={ate > 0} direita={<Dinheiro tipo="forte" valor={somar(iguais)} />} />
       {iguais.slice(0, ate).map((igual) => (
         <Linha key={igual.id} titulo={tituloNoGrupo(igual, agora)} detalhe={detalheDaPosicao(igual, { diaDoBanco, hoje: agora, noGrupo: true })}
           direita={<Dinheiro valor={igual.valor} />} aoTocar={() => abrirPosicao(igual)} />
@@ -184,7 +184,7 @@ function ForaDoTotal({ posicoes }: { posicoes: DoBanco[] }) {
   return (
     <Cartela>
       <Linha icone="remove-circle-outline" titulo={`Fora do total: ${posicoes.length}`} detalhe={`${posicoes.length === 1 ? 'Somaria' : 'Somariam'} ${formatarReais(somar(posicoes))}`}
-        aoTocar={() => setAberto(!aberto)} direita={<Icone nome={aberto ? 'chevron-up' : 'chevron-down'} />} />
+        aoTocar={() => setAberto(!aberto)} aberta={aberto} />
       {aberto ? posicoes.map((p) => (
         <Linha key={p.id} titulo={p.nome} detalhe={`${porQueEstaFora(p)?.curto}. ${p.banco}`} direita={<Valor posicao={p} />} aoTocar={() => abrirPosicao(p)} />
       )) : null}
