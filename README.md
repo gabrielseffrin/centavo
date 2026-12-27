@@ -80,7 +80,7 @@ As três versões têm identificadores diferentes e não compartilham dados. A d
 - `centavo.db` guarda os lançamentos, cifrado com SQLCipher e uma chave aleatória de 256 bits.
 - `cofre.db` guarda só essa chave, cifrado com a senha do usuário (PBKDF2, 600 mil iterações) somada a um segredo do Android Keystore. Copiar os arquivos do aparelho não basta para testar senhas em outro lugar.
 - A biometria usa uma segunda cópia da chave no Keystore. O Android a invalida quando uma digital nova é cadastrada, e o PIN do celular não serve no lugar dela.
-- Depois de 5 senhas erradas, a espera cresce de 30 segundos até 1 hora.
+- Depois de 5 senhas erradas, a espera cresce de 30 segundos até 1 hora. Mudar a hora do celular não a encurta, e religar o aparelho a faz recomeçar. Com o celular parado e a tela apagada, ela pode demorar mais.
 - O app tranca ao sair da tela e após 3 minutos sem toque, e uma pergunta aberta some junto, sem resposta. Prints e a miniatura nos apps recentes são bloqueados.
 - O modo sem criptografia só existe dentro do Expo Go e em desenvolvimento (`src/seguranca/modoDeTeste.ts`). O app instalado se recusa a abrir se o SQLCipher faltar.
 - O backup é cifrado só com a senha escolhida ao gerá-lo (1 milhão de iterações), para poder ser aberto em outro aparelho. O Android não conta se o arquivo foi mesmo guardado, então o app pergunta depois, e até a resposta vale a data do backup anterior.

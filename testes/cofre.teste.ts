@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { arquivoDoBanco, caminhoDe } from '@/seguranca/arquivos';
 import * as cofre from '@/seguranca/cofre';
 import { Repositorio } from '@/dados/repositorio';
-import { digitalNovaCadastrada, esvaziar, recusarBiometria } from './falsos/expo-secure-store';
+import { digitalNovaCadastrada, encherArmazenamento, esvaziar, reabrirApp, recusarBiometria } from './falsos/expo-secure-store';
 import { pastaPadraoDoSQLite } from './falsos/expo-file-system';
 import { temSQLCipher } from './falsos/expo-sqlite';
 
@@ -51,11 +51,47 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
       await expect(cofre.abrirComSenha('errada')).rejects.toBeInstanceOf(cofre.SenhaIncorreta);
     }
     await expect(cofre.abrirComSenha(SENHA)).rejects.toBeInstanceOf(cofre.MuitasTentativas);
-    const agora = Date.now();
-    vi.spyOn(Date, 'now').mockReturnValue(agora + 31_000);
+    const ligado = performance.now();
+    vi.spyOn(performance, 'now').mockReturnValue(ligado + 31_000);
     await (await cofre.abrirComSenha(SENHA)).closeAsync();
     vi.restoreAllMocks();
     expect(await cofre.esperaParaTentar()).toBe(0);
+  });
+
+  it('nem adiantar a hora nem religar o aparelho libera outra tentativa', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    for (let i = 0; i < 5; i++) await cofre.abrirComSenha('errada').catch(() => {});
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86_400_000);
+    await expect(cofre.abrirComSenha(SENHA)).rejects.toBeInstanceOf(cofre.MuitasTentativas);
+
+    const religado = vi.spyOn(performance, 'now').mockReturnValue(10);
+    expect(await cofre.esperaParaTentar()).toBe(30_000);
+    religado.mockReturnValue(29_000);
+    await expect(cofre.abrirComSenha(SENHA)).rejects.toBeInstanceOf(cofre.MuitasTentativas);
+    religado.mockReturnValue(30_010);
+    expect(await cofre.esperaParaTentar()).toBe(0);
+    religado.mockReturnValue(10);
+    await (await cofre.abrirComSenha(SENHA)).closeAsync();
+    vi.restoreAllMocks();
+  });
+
+  it('com o armazenamento cheio, nem testa a senha', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    await cofre.abrirComSenha('errada').catch(() => {});
+    encherArmazenamento(true);
+    // A certa e a errada têm a mesma resposta: a diferença entregaria a senha.
+    await expect(cofre.abrirComSenha('outra errada')).rejects.toBeInstanceOf(cofre.SemEspaco);
+    await expect(cofre.abrirComSenha(SENHA)).rejects.toBeInstanceOf(cofre.SemEspaco);
+    encherArmazenamento(false);
+    reabrirApp();
+    await (await cofre.abrirComSenha(SENHA)).closeAsync();
+  });
+
+  it('senhas enviadas juntas contam uma a uma', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    const erros = await Promise.all(Array.from({ length: 8 }, (_, i) => cofre.abrirComSenha(`errada ${i}`).catch((e: unknown) => e)));
+    expect(erros.filter((e) => e instanceof cofre.SenhaIncorreta)).toHaveLength(5);
+    expect(erros.filter((e) => e instanceof cofre.MuitasTentativas)).toHaveLength(3);
   });
 
   it('biometria abre, e uma digital nova a invalida', async () => {

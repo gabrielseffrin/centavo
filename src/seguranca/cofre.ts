@@ -2,7 +2,7 @@ import { getRandomBytesAsync } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import type { Banco } from '@/dados/banco';
 import { migrar } from '@/dados/esquema';
-import { SEM_FALHAS, esperaRestante, type Tentativas } from '@/dominio/tentativas';
+import { SEM_FALHAS, emDia, esperaRestante, type Tentativas } from '@/dominio/tentativas';
 import { abrirArquivo, apagarBanco, arquivoDoBanco } from './arquivos';
 import { apagarPlanilhas } from './planilha';
 import { chaveCrua, textoSQL, trocarChave, usarChave } from './sqlcipher';
@@ -23,6 +23,8 @@ const ITERACOES = 600_000;
 
 const PIMENTA = 'centavo.pimenta';
 const TENTATIVAS = 'centavo.tentativas';
+/** Nunca é gravada. */
+const SONDA = 'centavo.sonda';
 const BIOMETRIA = 'centavo.biometria';
 const BIOMETRIA_ATIVA = 'centavo.biometria-ativa';
 
@@ -36,6 +38,11 @@ export class SenhaIncorreta extends Error {
 export class MuitasTentativas extends Error {
   constructor(readonly esperaMs: number) {
     super('Muitas tentativas. Aguarde para tentar de novo.');
+  }
+}
+export class SemEspaco extends Error {
+  constructor() {
+    super('O celular está sem espaço. Libere um pouco e tente de novo.');
   }
 }
 export class BiometriaInvalidada extends Error {
@@ -114,19 +121,37 @@ export async function criarCofre(
   }
 }
 
+/**
+ * Tempo desde que o aparelho foi ligado. A hora do Android não serve para a espera: adiantá-la nas configurações
+ * liberaria mais tentativas. Este relógio pode parar enquanto o celular dorme, o que só alonga a espera.
+ */
+const relogio = () => performance.now();
+
 async function lerTentativas(): Promise<Tentativas> {
   const texto = await SecureStore.getItemAsync(TENTATIVAS);
-  return texto ? (JSON.parse(texto) as Tentativas) : SEM_FALHAS;
+  if (!texto) return SEM_FALHAS;
+  const guardadas = JSON.parse(texto) as Tentativas;
+  const tentativas = emDia(guardadas, relogio());
+  if (tentativas !== guardadas) await SecureStore.setItemAsync(TENTATIVAS, JSON.stringify(tentativas));
+  return tentativas;
 }
 
 export async function esperaParaTentar(): Promise<number> {
-  return esperaRestante(await lerTentativas(), Date.now());
+  return esperaRestante(await lerTentativas(), relogio());
 }
 
-/** Confere a senha e executa a tarefa com o cofre aberto. */
-async function comCofreAberto<T>(senha: string, tarefa: (cofre: Banco, pimenta: string) => Promise<T>): Promise<T> {
+let vez: Promise<unknown> = Promise.resolve();
+
+/** Confere a senha e executa a tarefa com o cofre aberto. Uma por vez: juntas, várias senhas contariam como uma falha só. */
+function comCofreAberto<T>(senha: string, tarefa: (cofre: Banco, pimenta: string) => Promise<T>): Promise<T> {
+  const esta = vez.then(() => conferirEExecutar(senha, tarefa));
+  vez = esta.catch(() => {});
+  return esta;
+}
+
+async function conferirEExecutar<T>(senha: string, tarefa: (cofre: Banco, pimenta: string) => Promise<T>): Promise<T> {
   const tentativas = await lerTentativas();
-  const espera = esperaRestante(tentativas, Date.now());
+  const espera = esperaRestante(tentativas, relogio());
   if (espera > 0) throw new MuitasTentativas(espera);
 
   const pimenta = await SecureStore.getItemAsync(PIMENTA);
@@ -134,11 +159,15 @@ async function comCofreAberto<T>(senha: string, tarefa: (cofre: Banco, pimenta: 
 
   // A falha é anotada antes de testar: matar o app no meio não devolve a tentativa.
   await SecureStore.setItemAsync(
-    TENTATIVAS, JSON.stringify({ falhas: tentativas.falhas + 1, ultimaFalha: Date.now() }));
+    TENTATIVAS, JSON.stringify({ falhas: tentativas.falhas + 1, quando: relogio() }));
+  // Com o armazenamento cheio, o expo-secure-store não diz que a gravação falhou, e fechar o app devolveria a tentativa.
+  // Apagar confere: se o que veio antes não chegou ao disco, ele tenta de novo e, se não der, recusa.
+  await SecureStore.deleteItemAsync(SONDA).catch(() => { throw new SemEspaco(); });
   const cofre = await abrirArquivo(COFRE);
   try {
     if (!(await usarChave(cofre, segredo(pimenta, senha), ITERACOES))) throw new SenhaIncorreta();
-    await SecureStore.deleteItemAsync(TENTATIVAS);
+    // Não apagar a contagem só alonga a próxima espera. Não é motivo para barrar quem acertou.
+    await SecureStore.deleteItemAsync(TENTATIVAS).catch(() => {});
     return await tarefa(cofre, pimenta);
   } finally {
     await cofre.closeAsync();
