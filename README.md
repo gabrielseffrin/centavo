@@ -155,3 +155,7 @@ O que vem do banco, pela Pluggy (`src/dominio/posicoes.ts`):
 - `src/seguranca`: cofre, backup e sessão.
 - `src/pluggy`: leitura da Pluggy, busca das compras e dos investimentos e teste do bloqueio de internet.
 - `src/app` e `src/ui`: telas (Expo Router) e componentes.
+
+## Licença
+
+MIT, de Gabriel Fernando Seffrin: dá para usar, copiar e mudar, mantendo o aviso de [LICENSE](LICENSE). O projeto partiu do modelo da Expo, e por isso o aviso dela continua lá.
