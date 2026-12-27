@@ -9,6 +9,8 @@ import { apagarPlanilhas } from './planilha';
 import { estadoDoCofre, type EstadoDoCofre } from './cofre';
 
 const INATIVIDADE_MS = 3 * 60 * 1000;
+/** A própria leitura da biometria pode pôr o app em segundo plano por um instante. */
+const PAUSA_CURTA_MS = 1000;
 
 type Sessao = {
   fase: 'carregando' | EstadoDoCofre | 'aberto';
@@ -29,6 +31,7 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
   const [versao, setVersao] = useState(0);
   const repoAtual = useRef<Repositorio | null>(null);
   const relogio = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const abertoLonge = useRef<{ banco: Banco; ligado: number; hora: number } | null>(null);
 
   const reavaliar = useCallback(() => estadoDoCofre().then(setFase), []);
 
@@ -50,7 +53,7 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     if (repoAtual.current) relogio.current = setTimeout(trancar, INATIVIDADE_MS);
   }, [trancar]);
 
-  const abrir = useCallback((banco: Banco) => {
+  const mostrar = useCallback((banco: Banco) => {
     const novo = new Repositorio(banco, () => setVersao((v) => v + 1));
     repoAtual.current = novo;
     setRepo(novo);
@@ -59,11 +62,25 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     limparBackupsTemporarios();
     apagarPlanilhas();
     apagarRelatorio();
-    // Se o usuário saiu enquanto o cofre abria, o evento de saída já passou.
-    setTimeout(() => {
-      if (AppState.currentState === 'background') void trancar();
-    }, 1000);
-  }, [adiarTrava, trancar]);
+  }, [adiarTrava]);
+
+  const abrir = useCallback((banco: Banco) => {
+    // Quem saiu enquanto o cofre abria já passou pelo evento de saída. Nada aparece até a pessoa voltar.
+    if (AppState.currentState !== 'background') return mostrar(banco);
+    abertoLonge.current = { banco, ligado: performance.now(), hora: Date.now() };
+  }, [mostrar]);
+
+  const voltar = useCallback(async () => {
+    const aberto = abertoLonge.current;
+    if (!aberto) return;
+    abertoLonge.current = null;
+    // O primeiro relógio para quando o celular dorme, e o segundo pode ser atrasado. Vale o que contar mais.
+    const fora = Math.max(performance.now() - aberto.ligado, Date.now() - aberto.hora);
+    if (fora <= PAUSA_CURTA_MS) return mostrar(aberto.banco);
+    setFase('carregando');
+    await aberto.banco.closeAsync();
+    await reavaliar();
+  }, [mostrar, reavaliar]);
 
   useEffect(() => {
     // A cópia sem senha não espera a pessoa entrar. Ao trancar é cedo: é quando o outro app a está lendo.
@@ -71,9 +88,10 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     void reavaliar();
     const escuta = AppState.addEventListener('change', (estado) => {
       if (estado === 'background') void trancar();
+      if (estado === 'active') void voltar();
     });
     return () => escuta.remove();
-  }, [reavaliar, trancar]);
+  }, [reavaliar, trancar, voltar]);
 
   const valor = useMemo(() => ({ fase, repo, versao, abrir, trancar, reavaliar }), [fase, repo, versao, abrir, trancar, reavaliar]);
   return (
