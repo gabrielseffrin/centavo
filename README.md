@@ -96,15 +96,15 @@ npx eas-cli update --channel teste --environment preview --platform android --sk
 - Cada gasto pesa no dia em que o dinheiro sai: o vencimento da fatura, ou a data da compra fora do crédito. Com salário no dia 5, fechamento no 2 e vencimento no 8, o salário do dia 5 paga a fatura que vence três dias depois.
 - O pagamento que cai em fim de semana pode ir para sexta, para segunda ou não mudar. Feriados não são considerados.
 - O salário é uma previsão até ser confirmado. A confirmação cria o lançamento, que pode ter outro valor ou data, e substitui a previsão daquele mês.
-- Com mais de uma entrada fixa, a primeira cadastrada define o ciclo.
+- Com mais de uma receita fixa, a primeira cadastrada define o ciclo.
 
 ## Gastos por mês e limites
 
-- Aqui cada compra conta no mês em que foi feita, e a parcelada, uma parcela por mês. O Resumo conta quando o dinheiro sai: a compra de hoje no crédito só pesaria no limite do mês que vem.
+- Aqui cada compra conta no mês em que foi feita, e a parcelada, uma parcela por mês. A sobra do Resumo conta quando o dinheiro sai: a compra de hoje no crédito só pesaria no limite do mês que vem.
 - Contam só os gastos de quem usa o app, também no vale e no convênio. O estorno abate a categoria que tiver, e o que vem do banco já chega com a da compra devolvida ou, sem ela, com a das outras compras daquela loja.
 - O limite é um valor por categoria, igual todo mês. Só conta o que já foi lançado; a conta fixa que ainda vence aparece à parte.
 - Os meses antes da primeira compra à vista não entram na comparação: neles só há parcelas de compras antigas.
-- Com o mês pela metade, o app não diz que se gastou menos que no anterior: só mostra quanto foi ou avisa que já passou.
+- Com o mês pela metade, o app não diz se foi mais ou menos que no anterior: só mostra quanto ele foi.
 
 ## Busca e planilha
 
