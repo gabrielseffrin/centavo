@@ -6,6 +6,7 @@ import { formatarReais } from '@/dominio/dinheiro';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { confirmar } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Campo, Cartela, Escolha, Linha, Tela } from '@/ui/basico';
+import { espaco } from '@/ui/tema';
 
 export default function Categorias() {
   const repo = useRepositorio();
@@ -26,8 +27,6 @@ export default function Categorias() {
   return (
     <Tela>
       <Escolha valor={tipo} aoEscolher={setTipo} opcoes={[{ valor: 'gasto', rotulo: 'Gastos' }, { valor: 'receita', rotulo: 'Receitas' }]} />
-      <Campo rotulo="Nova categoria" value={nome} onChangeText={setNome} erro={erro} maxLength={30} />
-      <Botao titulo="Adicionar" aoTocar={criar} desativado={nome.trim() === ''} />
       <Cartela>
         {categorias.filter((c) => c.tipo === tipo).map((c) => (
           // A lixeira fica fora da linha: dentro de uma que se toca, o leitor de tela não a encontraria.
@@ -38,12 +37,17 @@ export default function Categorias() {
                   aoTocar={() => router.push({ pathname: '/limite', params: { id: c.id } })} />
               ) : <Linha icone={c.icone} titulo={c.nome} />}
             </View>
-            <BotaoDeIcone nome="trash-outline" rotulo={`Remover ${c.nome}`} aoTocar={async () => {
-              if (await confirmar(`Remover ${c.nome}?`, 'Os lançamentos dela ficam sem categoria.', 'Remover')) await repo.removerCategoria(c.id);
+            <BotaoDeIcone nome="trash-outline" rotulo={`Tirar ${c.nome}`} aoTocar={async () => {
+              if (await confirmar(`Tirar ${c.nome}?`, 'Os lançamentos dela ficam sem categoria.', 'Tirar')) await repo.removerCategoria(c.id);
             }} />
           </View>
         ))}
       </Cartela>
+      <View style={{ gap: espaco.p }}>
+        <Campo rotulo="Nova categoria" value={nome} onChangeText={setNome} erro={erro} maxLength={30}
+          onSubmitEditing={() => { if (nome.trim() !== '') void criar(); }} />
+        <Botao titulo="Adicionar" tipo="vazado" aoTocar={criar} desativado={nome.trim() === ''} />
+      </View>
     </Tela>
   );
 }

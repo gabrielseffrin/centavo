@@ -1,5 +1,6 @@
 import { nomeDoMes, somarMeses, type Competencia } from './datas';
 import { formatarReais, type Centavos } from './dinheiro';
+import { comMaiuscula } from './texto';
 
 /** O que foi gasto em uma categoria no mês, pelo dia da compra. A parcelada conta uma parcela por mês. */
 export type GastoDoMes = { mes: Competencia; categoriaId: number | null; total: Centavos };
@@ -66,18 +67,20 @@ export function mesesDoGrafico({ gastos, desde }: Pick<BaseDosGastos, 'gastos' |
   return meses.filter((m) => m === mes || (desde !== null && desde <= m)).map((m) => ({ mes: m, total: somar(contam.filter((g) => g.mes === m)) }));
 }
 
-export function comoEstaOLimite(total: Centavos, limite: Centavos): string {
-  if (total === limite) return `Chegou ao limite de ${formatarReais(limite)}`;
-  // Com mais estorno que compra, restaria mais que o limite inteiro.
-  return total < limite ? `Restam ${formatarReais(limite - Math.max(0, total))} do limite de ${formatarReais(limite)}`
-    : `Passou ${formatarReais(total - limite)} do limite de ${formatarReais(limite)}`;
-}
-
-/** A mesma conta em duas palavras, para quem está com a mão no carrinho. */
+/** Em duas palavras, para quem está com a mão no carrinho. */
 export function quantoResta(total: Centavos, limite: Centavos): string {
   if (total === limite) return 'no limite';
+  // Com mais estorno que compra, restaria mais que o limite inteiro.
   return total < limite ? `restam ${formatarReais(limite - Math.max(0, total))}` : `passou ${formatarReais(total - limite)}`;
 }
+
+/** Onde o valor do limite aparece na mesma tela. */
+export const comoEstaOLimite = (total: Centavos, limite: Centavos): string =>
+  (total === limite ? 'Chegou ao limite' : `${comMaiuscula(quantoResta(total, limite))} do limite`);
+
+/** Na lista das categorias, onde o valor do limite não aparece em outro lugar. */
+export const restaDoLimite = (total: Centavos, limite: Centavos): string =>
+  (total < limite ? `${comMaiuscula(quantoResta(total, limite))} de ${formatarReais(limite)}` : comoEstaOLimite(total, limite));
 
 const LIMITES_NO_RESUMO = 3;
 
@@ -87,8 +90,6 @@ export function limitesDoResumo(categorias: GastoDaCategoria[]): { aVista: Gasto
   const aVista = comLimite.filter(({ usado }, i) => i < LIMITES_NO_RESUMO || usado > 1).map(({ c }) => c);
   return { aVista, outros: comLimite.length - aVista.length };
 }
-
-const comMaiuscula = (texto: string) => `${texto[0]!.toUpperCase()}${texto.slice(1)}`;
 
 /** O mês anterior inteiro ao lado do que já foi gasto neste, sem dizer se é muito ou pouco. */
 export function anteriorInteiro(anterior: Centavos | null, mes: Competencia): string | null {
@@ -104,7 +105,7 @@ export function comoFoiOAnterior(total: Centavos, anterior: Centavos | null, mes
   const nome = nomeDoMes(somarMeses(mes, -1));
   if (anterior < 0) return `Em ${nome} voltou mais do que saiu`;
   if (anterior === 0) return total > 0 ? `Nada em ${nome}` : null;
-  if (mes === agora) return total > anterior ? `Já passou os ${formatarReais(anterior)} de ${nome}` : `${comMaiuscula(nome)}: ${formatarReais(anterior)}`;
+  if (mes === agora) return `${comMaiuscula(nome)}: ${formatarReais(anterior)}`;
   if (total === anterior) return `Igual a ${nome}`;
   return `${formatarReais(Math.abs(total - anterior))} a ${total > anterior ? 'mais' : 'menos'} que em ${nome}`;
 }
@@ -116,4 +117,11 @@ export function oQueEOTotal(total: Centavos, mes: Competencia, agora: Competenci
   if (total < 0) return 'voltou mais do que saiu';
   if (mes > agora) return total === 0 ? 'nada lançado ainda' : 'já lançados para este mês';
   return mes === agora ? 'gastos até agora' : 'gastos no mês';
+}
+
+/** Embaixo do total de um mês. No de hoje cabe em uma linha, porque o mês pela metade não diz se foi mais ou menos. */
+export function embaixoDoTotal(total: Centavos, anterior: Centavos | null, mes: Competencia, agora: Competencia): string[] {
+  const inteiro = mes === agora && total >= 0 ? anteriorInteiro(anterior, mes) : null;
+  if (inteiro) return [`até agora. ${inteiro}`];
+  return [oQueEOTotal(total, mes, agora), comoFoiOAnterior(total, anterior, mes, agora)].filter((linha) => linha !== null);
 }

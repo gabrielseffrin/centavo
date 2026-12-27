@@ -1,5 +1,5 @@
 import { Pressable, View } from 'react-native';
-import { comoEstaOLimite, fixasPorVir, quantoResta, type GastoDaCategoria } from '@/dominio/gastos';
+import { fixasPorVir, quantoResta, restaDoLimite, type GastoDaCategoria } from '@/dominio/gastos';
 import { formatarReais } from '@/dominio/dinheiro';
 import { Barra, Dinheiro, Icone, Texto } from './basico';
 
@@ -26,7 +26,7 @@ export function LinhaDeGasto({ gasto: { nome, icone, total, limite, porVir }, de
         {limite === null ? null : (
           <>
             <Barra fracao={total / limite} cor={passou ? 'alerta' : 'suave'} />
-            <Texto tipo="nota" cor={passou && !resta ? 'alerta' : 'suave'}>{resta ? `${formatarReais(total)} de ${formatarReais(limite)}` : comoEstaOLimite(total, limite)}</Texto>
+            <Texto tipo="nota" cor={passou && !resta ? 'alerta' : 'suave'}>{resta ? `${formatarReais(total)} de ${formatarReais(limite)}` : restaDoLimite(total, limite)}</Texto>
             {porVir > 0 ? <Texto tipo="nota" cor="suave">{fixasPorVir(porVir)}</Texto> : null}
           </>
         )}

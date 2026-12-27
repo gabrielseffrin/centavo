@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { lerGastos, verGrafico } from '@/dados/gastos';
 import type { Categoria } from '@/dados/repositorio';
 import { competenciaDoDia, hoje, nomeDoMes } from '@/dominio/datas';
-import { formatarReais, type Centavos } from '@/dominio/dinheiro';
+import type { Centavos } from '@/dominio/dinheiro';
 import type { TotalDoMes } from '@/dominio/gastos';
+import { comMaiuscula } from '@/dominio/texto';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, mensagemDe } from '@/ui/avisos';
-import { Botao, CampoDeValor, Cartela, Tela, Texto, Total } from '@/ui/basico';
+import { Botao, CampoDeValor, Cartela, Secao, Tela, Texto, Total } from '@/ui/basico';
 
 /** Quanto a pessoa quer gastar por mês em uma categoria. */
 export default function Limite() {
@@ -16,7 +17,7 @@ export default function Limite() {
   const lidos = useConsulta(lerGastos);
   if (!lidos) return null;
   const categoria = lidos.categorias.find((c) => c.id === Number(id) && c.tipo === 'gasto');
-  if (!categoria) return <Tela><Texto>Esta categoria foi removida.</Texto></Tela>;
+  if (!categoria) return <Tela><Texto>Você tirou esta categoria.</Texto></Tela>;
   return <Formulario categoria={categoria} antes={verGrafico(lidos, agora, agora, categoria.id).filter((m) => m.mes < agora).slice(-3)} />;
 }
 
@@ -38,16 +39,18 @@ function Formulario({ categoria: { id, nome, limite }, antes }: { categoria: Cat
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" ocupado={ocupado} desativado={valor === 0} aoTocar={() => void guardar(valor)} />}>
+    <Tela rodape={<Botao titulo={valor === 0 ? 'Falta o valor' : 'Salvar'} ocupado={ocupado} desativado={valor === 0} aoTocar={() => void guardar(valor)} />}>
       <Stack.Screen options={{ title: `Limite de ${nome}` }} />
       <CampoDeValor valor={valor} aoMudar={setValor} jaAberto={limite === null} />
-      <Texto tipo="nota" cor="suave">Vale para todos os meses. Conta pelo dia da compra, e da parcelada, só a parcela do mês.</Texto>
       {antes.length > 0 ? (
-        <Cartela>
-          {[...antes].reverse().map((m) => <Total key={m.mes} rotulo={`Gastou em ${nomeDoMes(m.mes)}`} valor={m.total} />)}
-        </Cartela>
+        <Secao rotulo="Últimos meses">
+          <Cartela>
+            {[...antes].reverse().map((m) => <Total key={m.mes} rotulo={comMaiuscula(nomeDoMes(m.mes))} valor={m.total} />)}
+          </Cartela>
+        </Secao>
       ) : null}
-      {limite === null ? null : <Botao titulo={`Tirar o limite de ${formatarReais(limite)}`} tipo="perigo" desativado={ocupado} aoTocar={() => void guardar(null)} />}
+      <Texto tipo="nota" cor="suave">Vale para todos os meses. Conta pelo dia da compra, e da parcelada, só a parcela do mês.</Texto>
+      {limite === null ? null : <Botao titulo="Tirar limite" tipo="perigo" desativado={ocupado} aoTocar={() => void guardar(null)} />}
     </Tela>
   );
 }

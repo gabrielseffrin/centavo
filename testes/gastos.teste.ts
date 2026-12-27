@@ -5,7 +5,7 @@ import { lerGastos, verGrafico, verMes } from '@/dados/gastos';
 import { resumo } from '@/dados/panorama';
 import { Repositorio, type DadosDoLancamento } from '@/dados/repositorio';
 import { valorCurto } from '@/dominio/dinheiro';
-import { anteriorInteiro, comoEstaOLimite, comoFoiOAnterior, fixasPorVir, limitesDoResumo, oQueEOTotal, quantoResta, type GastoDaCategoria } from '@/dominio/gastos';
+import { anteriorInteiro, comoEstaOLimite, comoFoiOAnterior, embaixoDoTotal, fixasPorVir, limitesDoResumo, oQueEOTotal, quantoResta, restaDoLimite, type GastoDaCategoria } from '@/dominio/gastos';
 import { bancoEmMemoria } from './falsos/bancoEmMemoria';
 
 // Tudo inventado: nenhum nome ou valor aqui veio de uma conta real.
@@ -150,10 +150,9 @@ describe('limite', () => {
   });
 
   it('diz quanto resta ou quanto passou', () => {
-    expect(plano(comoEstaOLimite(40000, 60000))).toBe('Restam R$ 200,00 do limite de R$ 600,00');
-    expect(plano(comoEstaOLimite(60000, 60000))).toBe('Chegou ao limite de R$ 600,00');
-    expect(plano(comoEstaOLimite(65000, 60000))).toBe('Passou R$ 50,00 do limite de R$ 600,00');
-    expect(plano(comoEstaOLimite(-1000, 60000))).toBe('Restam R$ 600,00 do limite de R$ 600,00');
+    const totais = [40000, 60000, 65000, -1000];
+    expect(totais.map((total) => plano(comoEstaOLimite(total, 60000)))).toEqual(['Restam R$ 200,00 do limite', 'Chegou ao limite', 'Passou R$ 50,00 do limite', 'Restam R$ 600,00 do limite']);
+    expect(totais.map((total) => plano(restaDoLimite(total, 60000)))).toEqual(['Restam R$ 200,00 de R$ 600,00', 'Chegou ao limite', 'Passou R$ 50,00 do limite', 'Restam R$ 600,00 de R$ 600,00']);
   });
 
   it('no Resumo, diz primeiro quanto resta', () => {
@@ -186,10 +185,19 @@ describe('comparação com o mês anterior', () => {
     expect(dizer(0, 0)).toBeNull();
   });
 
-  it('mês pela metade nunca diz que foi menos', () => {
+  it('mês pela metade não diz se foi mais nem menos', () => {
     expect(dizer(8000, 10000, '2026-12')).toBe('Novembro: R$ 100,00');
     expect(dizer(10000, 10000, '2026-12')).toBe('Novembro: R$ 100,00');
-    expect(dizer(15000, 10000, '2026-12')).toBe('Já passou os R$ 100,00 de novembro');
+    expect(dizer(15000, 10000, '2026-12')).toBe('Novembro: R$ 100,00');
+  });
+
+  it('embaixo do total, o mês de hoje cabe em uma linha', () => {
+    const linhas = (total: number, anterior: number | null, mes: string) => embaixoDoTotal(total, anterior, mes, '2026-12').map(plano);
+    expect(linhas(15000, 10000, '2026-12')).toEqual(['até agora. Novembro inteiro: R$ 100,00']);
+    expect(linhas(15000, null, '2026-12')).toEqual(['gastos até agora']);
+    expect(linhas(-100, 10000, '2026-12')).toEqual(['voltou mais do que saiu', 'Novembro: R$ 100,00']);
+    expect(linhas(15000, 10000, '2026-11')).toEqual(['gastos no mês', 'R$ 50,00 a mais que em outubro']);
+    expect(linhas(15000, null, '2027-01')).toEqual(['já lançados para este mês']);
   });
 
   it('a parcela de uma compra antiga não faz um mês parecer lançado', async () => {

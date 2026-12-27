@@ -21,10 +21,11 @@ export default function Categoria() {
   if (!lidos || !itens) return null;
 
   const categoria = lidos.categorias.find((c) => c.id === id);
-  if (id !== null && !categoria) return <Tela><Texto>Esta categoria foi removida.</Texto></Tela>;
+  if (id !== null && !categoria) return <Tela><Texto>Você tirou esta categoria.</Texto></Tela>;
   const { total = 0, anterior = null, porVir = 0 } = verMes(lidos, mes, agora).categorias.find((c) => c.id === id) ?? {};
   const limite = categoria?.limite ?? null;
   const passou = limite !== null && total > limite;
+  const meses = verGrafico(lidos, mes, agora, id);
 
   return (
     <Tela>
@@ -38,11 +39,11 @@ export default function Categoria() {
           <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>{mes > agora || total < 0 ? oQueEOTotal(total, mes, agora) : comoFoiOAnterior(total, anterior, mes, agora) ?? ''}</Texto>
         </View>
       </View>
-      <BarrasPorMes meses={verGrafico(lidos, mes, agora, id)} escolhido={mes} limite={limite} aoEscolher={setMes} />
+      <BarrasPorMes meses={meses} escolhido={mes} limite={limite} aoEscolher={setMes} />
       {categoria?.tipo === 'gasto' ? (
         <Cartela>
           <Linha icone="speedometer-outline" titulo="Limite por mês" aoTocar={() => router.push({ pathname: '/limite', params: { id: categoria.id } })}
-            detalhe={limite === null ? 'Sem limite' : formatarReais(limite)} direita={<Icone nome="chevron-forward" />} />
+            detalhe={limite === null ? 'Sem limite' : `${formatarReais(limite)}${meses.length > 1 ? ', a linha tracejada' : ''}`} direita={<Icone nome="chevron-forward" />} />
         </Cartela>
       ) : null}
       {itens.length > 0 ? (
