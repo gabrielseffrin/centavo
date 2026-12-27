@@ -29,15 +29,15 @@ export function CameraDaNota({ aoLer, aoDigitar }: Props) {
   if (permissao.granted) return <Camera aoLer={aoLer} aoDigitar={aoDigitar} />;
   return (
     <Tela>
-      <Texto>A câmera serve só para ler notas e comprovantes. A foto fica na memória durante a leitura e não é guardada.</Texto>
+      <Texto>A câmera só lê notas e comprovantes. A foto não é guardada.</Texto>
       {permissao.canAskAgain ? (
         <>
-          <Texto>O Android vai perguntar sobre a câmera, e o Centavo vai trancar por segurança. Entre de novo e volte aqui. Escolha “Durante o uso do app” para ele não perguntar outra vez.</Texto>
+          <Texto>Escolha “Durante o uso do app”. O Centavo vai trancar nessa hora: entre de novo e volte aqui.</Texto>
           <Botao titulo="Permitir a câmera" aoTocar={() => void pedir()} />
         </>
       ) : (
         <>
-          <Texto>O acesso à câmera está negado. Para usar, abra os ajustes do Android e libere em Permissões.</Texto>
+          <Texto>Câmera negada. Libere em Permissões, nos ajustes do Android.</Texto>
           <Botao titulo="Abrir os ajustes" aoTocar={() => void Linking.openSettings()} />
         </>
       )}
@@ -98,7 +98,7 @@ function Camera({ aoLer, aoDigitar }: Props) {
           onMountError={() => setAviso('A câmera não abriu. Volte e tente de novo.')} />
       </View>
       <Texto tipo="nota" cor={aviso ? 'alerta' : 'suave'} accessibilityLiveRegion="polite" style={estilos.recado}>
-        {aviso ?? (fase === 'lendo' ? 'Lendo a nota…' : 'Só um papel na foto, esticado, a um palmo. Se for comprido, pegue a parte do total e da data.')}
+        {aviso ?? (fase === 'lendo' ? 'Lendo a nota…' : 'Um papel só, esticado, a um palmo, com o total e a data.')}
       </Texto>
       <View style={estilos.botoes}>
         <BotaoDeIcone nome={luz ? 'flash' : 'flash-off'} rotulo={luz ? 'Apagar a luz' : 'Acender a luz'}

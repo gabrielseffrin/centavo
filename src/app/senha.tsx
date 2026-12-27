@@ -3,8 +3,8 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { problemaDaSenha } from '@/dominio/senha';
 import { trocarSenha } from '@/seguranca/cofre';
-import { avisar, mensagemDe } from '@/ui/avisos';
-import { Botao, CampoDeSenha, Tela, Texto } from '@/ui/basico';
+import { avisoCurto, mensagemDe } from '@/ui/avisos';
+import { Botao, CampoDeSenha, CampoDeSenhaNova, Tela, Texto } from '@/ui/basico';
 import { espaco } from '@/ui/tema';
 
 export default function TrocarSenha() {
@@ -21,7 +21,7 @@ export default function TrocarSenha() {
     setOcupado(true);
     try {
       await trocarSenha(atual, nova);
-      avisar('Senha trocada', 'Use a nova senha na próxima vez que entrar.');
+      avisoCurto('Senha trocada');
       router.back();
     } catch (e) {
       setErro(mensagemDe(e));
@@ -30,14 +30,13 @@ export default function TrocarSenha() {
   }
 
   return (
-    <Tela>
+    <Tela rodape={<Botao titulo="Trocar senha" aoTocar={trocar} ocupado={ocupado} desativado={atual === '' || nova === ''} />}>
       <View style={{ gap: espaco.m }}>
         <CampoDeSenha rotulo="Senha atual" value={atual} onChangeText={setAtual} />
-        <CampoDeSenha rotulo="Nova senha" value={nova} onChangeText={setNova} />
+        <CampoDeSenhaNova rotulo="Nova senha" value={nova} onChangeText={setNova} />
         <CampoDeSenha rotulo="Repita a nova senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} />
-        <Texto tipo="nota" cor="suave">Backups já feitos continuam com a senha que você deu a cada um.</Texto>
+        <Texto tipo="nota" cor="suave">Backups antigos continuam com a senha deles.</Texto>
       </View>
-      <Botao titulo="Trocar senha" aoTocar={trocar} ocupado={ocupado} desativado={atual === '' || nova === ''} />
     </Tela>
   );
 }

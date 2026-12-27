@@ -10,7 +10,7 @@ import {
 } from '@/seguranca/cofre';
 import { useSessao } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from './avisos';
-import { Botao, CampoDeSenha, Interruptor, Tela, Texto } from './basico';
+import { Botao, CampoDeSenha, CampoDeSenhaNova, Interruptor, Tela, Texto } from './basico';
 import { espaco } from './tema';
 
 /** Tudo o que aparece enquanto o cofre não está aberto. */
@@ -23,11 +23,11 @@ export function Acesso() {
   return <Entrar />;
 }
 
-function Cabecalho({ titulo, texto }: { titulo: string; texto: string }) {
+function Cabecalho({ titulo, texto }: { titulo: string; texto?: string }) {
   return (
     <View style={{ gap: espaco.p, marginTop: espaco.xg }}>
       <Texto tipo="destaque">{titulo}</Texto>
-      <Texto cor="suave">{texto}</Texto>
+      {texto ? <Texto cor="suave">{texto}</Texto> : null}
     </View>
   );
 }
@@ -61,9 +61,9 @@ function CriarSenha({ aoRestaurar }: { aoRestaurar: () => void }) {
 
   return (
     <Tela topo>
-      <Cabecalho titulo="Centavo" texto="Seus gastos ficam cifrados neste aparelho e não saem dele. Crie uma senha diferente da que desbloqueia o celular." />
+      <Cabecalho titulo="Centavo" texto="Seus dados ficam cifrados neste aparelho. Crie uma senha diferente da do celular." />
       <View style={{ gap: espaco.m }}>
-        <CampoDeSenha rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} />
+        <CampoDeSenhaNova rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} />
         <CampoDeSenha rotulo="Repita a senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} onSubmitEditing={criar} />
         {temBiometria ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: espaco.m }}>
@@ -71,7 +71,7 @@ function CriarSenha({ aoRestaurar }: { aoRestaurar: () => void }) {
             <Interruptor rotulo="Abrir com biometria" ligado={biometria} aoMudar={setBiometria} />
           </View>
         ) : null}
-        <Texto tipo="nota" cor="suave">Ninguém consegue recuperar esta senha para você. Guarde-a em um lugar seguro, fora deste celular.</Texto>
+        <Texto tipo="nota" cor="suave">Ninguém recupera esta senha. Guarde-a fora deste celular.</Texto>
       </View>
       <View>
         <Botao titulo="Criar senha" aoTocar={criar} ocupado={ocupado} />
@@ -145,7 +145,7 @@ function Entrar() {
 
   return (
     <Tela topo>
-      <Cabecalho titulo="Centavo" texto="Entre para ver seus gastos." />
+      <Cabecalho titulo="Centavo" />
       <CampoDeSenha rotulo="Senha do Centavo" value={senha} onChangeText={setSenha} onSubmitEditing={entrar}
         editable={espera <= 0} erro={espera > 0 ? `Muitas tentativas. Tente de novo em ${relogio(espera)}.` : erro} />
       <View>
@@ -166,7 +166,7 @@ function ChavesPerdidas({ aoRestaurar }: { aoRestaurar: () => void }) {
   }
   return (
     <Tela topo>
-      <Cabecalho titulo="Chave perdida" texto="O Android descartou a chave que abre seus dados neste aparelho. Sem ela, nem a sua senha consegue abri-los. Restaure o backup mais recente para continuar." />
+      <Cabecalho titulo="Chave perdida" texto="O Android descartou a chave dos seus dados, e nem a senha abre mais. Restaure o backup mais recente." />
       <View>
         <Botao titulo="Restaurar um backup" aoTocar={aoRestaurar} />
         <Botao titulo="Começar do zero" tipo="perigo" aoTocar={recomecar} />
@@ -206,11 +206,11 @@ function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
 
   return (
     <Tela topo>
-      <Cabecalho titulo="Restaurar" texto="Escolha o arquivo .centavo que você guardou e digite a senha dele." />
+      <Cabecalho titulo="Restaurar backup" texto="Escolha o arquivo .centavo que você guardou e digite a senha dele." />
       <Botao titulo={arquivo ? arquivo.nome : 'Escolher arquivo'} tipo="vazado" aoTocar={escolher} desativado={ocupado} />
       <View style={{ gap: espaco.m }}>
         <CampoDeSenha rotulo="Senha do backup" value={senhaDoBackup} onChangeText={setSenhaDoBackup} />
-        <CampoDeSenha rotulo="Nova senha do Centavo neste aparelho" value={senha} onChangeText={setSenha} />
+        <CampoDeSenhaNova rotulo="Nova senha do Centavo neste aparelho" value={senha} onChangeText={setSenha} />
         <CampoDeSenha rotulo="Repita a nova senha" value={confirmacao} onChangeText={setConfirmacao} erro={erro} />
       </View>
       <View>
