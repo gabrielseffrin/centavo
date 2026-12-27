@@ -40,7 +40,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     allowBackup: false,
     blockedPermissions: desenvolvimento ? NUNCA_USADAS : PERMISSOES_BLOQUEADAS,
     adaptiveIcon: {
-      backgroundColor: '#B4532A',
+      backgroundColor: '#A34A24',
       foregroundImage: './assets/android-icon-foreground.png',
       monochromeImage: './assets/android-icon-monochrome.png',
     },

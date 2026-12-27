@@ -155,6 +155,7 @@ O que vem do banco, pela Pluggy (`src/dominio/posicoes.ts`):
 - `src/seguranca`: cofre, backup e sessão.
 - `src/pluggy`: leitura da Pluggy, busca das compras e dos investimentos e teste do bloqueio de internet.
 - `src/app` e `src/ui`: telas (Expo Router) e componentes.
+- `assets`: ícone, abertura e símbolo. O desenho de origem é `assets/simbolo/simbolo.svg`, de onde saíram as imagens.
 
 ## Licença
 
