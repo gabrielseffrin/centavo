@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { caiNaConta } from '@/dados/panorama';
 import type { Convenio, EntradaFixa, EntradaRecebida } from '@/dados/repositorio';
 import { diaCurto, hoje } from '@/dominio/datas';
-import { lerDiaDoMes } from '@/dominio/diaDoMes';
+import { erroNoDia, lerDiaDoMes } from '@/dominio/diaDoMes';
 import { diaDoPagamento, mesDoDesconto } from '@/dominio/periodo';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
@@ -41,9 +41,9 @@ function Formulario({ convenio, ligado, salarios, recebidas }: {
   const doMeuSalario = usa && quemPaga !== 'outro';
   const salario = salarios.find((s) => s.id === quemPaga);
   const diaFechamento = lerDiaDoMes(fechamento);
-  const pronto = quemPaga === 'ninguem'
-    || (usa && nome.trim() !== '' && (!doMeuSalario || fechamento.trim() === '' || diaFechamento !== null));
-  const compraDeHoje = salario && pronto
+  const falta = quemPaga === 'falta' ? 'Falta escolher o salário' : usa && nome.trim() === '' ? 'Falta o nome'
+    : doMeuSalario && fechamento.trim() !== '' && diaFechamento === null ? 'Confira o dia em que a folha fecha' : null;
+  const compraDeHoje = salario && falta === null
     ? diaDoPagamento(mesDoDesconto(hoje(), salario, diaFechamento, 0, recebidas.filter((r) => r.entradaId === salario.id)), salario)
     : null;
 
@@ -64,11 +64,11 @@ function Formulario({ convenio, ligado, salarios, recebidas }: {
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={!pronto} />}>
-      <Texto cor="suave">Convênio é a compra que a empresa desconta em folha, comum em farmácias e mercados.</Texto>
-      <Secao titulo="De qual salário sai o desconto?">
+    <Tela rodape={<Botao titulo={falta ?? 'Salvar'} aoTocar={salvar} ocupado={ocupado} desativado={falta !== null} />}>
+      {ligado ? null : <Texto cor="suave">Compra que a empresa desconta em folha.</Texto>}
+      <Secao rotulo="De qual salário sai o desconto?">
         <Escolha valor={quemPaga} aoEscolher={setEscolhido} opcoes={[
-          { valor: 'ninguem', rotulo: 'Não uso convênio' },
+          { valor: 'ninguem', rotulo: 'Não uso' },
           ...(salarios.length > 1
             ? salarios.map((s) => ({ valor: s.id, rotulo: s.descricao }))
             : [{ valor: salarios[0]?.id ?? 'meu' as const, rotulo: 'Do meu' }]),
@@ -77,29 +77,27 @@ function Formulario({ convenio, ligado, salarios, recebidas }: {
         {quemPaga === 'falta' ? <Texto tipo="nota" cor="alerta">Escolha de qual salário sai. Até lá, as compras ficam só no histórico.</Texto> : null}
         {quemPaga === 'outro' ? <Texto tipo="nota" cor="suave">As compras ficam no histórico e não mexem na sua sobra.</Texto> : null}
         {doMeuSalario ? (
-          <Texto tipo="nota" cor="suave">
-            A compra diminui a previsão do salário que vai pagar por ela. Por isso, cadastre o salário com o valor de antes desse desconto.
-          </Texto>
+          <Texto tipo="nota" cor="suave">Cadastre o salário com o valor de antes desse desconto.</Texto>
         ) : null}
       </Secao>
       {doMeuSalario && !salario ? (
         <Secao>
           <Texto>Falta o seu salário. Sem ele, as compras ficam só no histórico.</Texto>
-          <Botao titulo="Informar salário" tipo="vazado" aoTocar={() => router.push('/entrada')} />
+          <Botao titulo="Adicionar salário" tipo="vazado" aoTocar={() => router.push('/entrada')} />
         </Secao>
       ) : null}
       {doMeuSalario ? (
         <Secao>
           <Campo rotulo="Dia em que a folha fecha (opcional)" value={fechamento} onChangeText={setFechamento}
-            keyboardType="number-pad" maxLength={2} placeholder="1 a 31" />
+            erro={erroNoDia(fechamento)} keyboardType="number-pad" maxLength={2} placeholder="1 a 31" />
           <Texto tipo="nota" cor="suave">
-            Compras a partir desse dia ficam para o salário seguinte. Se não souber, deixe vazio.
-            {compraDeHoje ? ` Uma compra de hoje sai do salário de ${diaCurto(compraDeHoje)}.` : ''}
+            A partir desse dia, sai do salário seguinte. Não sabe? Deixe vazio.
           </Texto>
+          {compraDeHoje ? <Texto tipo="rotulo">{`Compra de hoje: salário de ${diaCurto(compraDeHoje)}.`}</Texto> : null}
         </Secao>
       ) : null}
       {usa ? <Campo rotulo="Nome" value={nome} onChangeText={setNome} maxLength={40} placeholder="Convênio" /> : null}
-      {ligado && usa ? <Texto tipo="nota" cor="suave">Mudanças valem para as compras que ainda não foram descontadas.</Texto> : null}
+      {ligado && usa ? <Texto tipo="nota" cor="suave">O que já foi descontado não muda.</Texto> : null}
     </Tela>
   );
 }

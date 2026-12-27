@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { caiNaConta } from '@/dados/panorama';
 import { ehConta, ehConvenio, type EntradaFixa, type Meio } from '@/dados/repositorio';
 import { diaCurto, hoje } from '@/dominio/datas';
-import { lerDiaDoMes } from '@/dominio/diaDoMes';
+import { erroNoDia, lerDiaDoMes } from '@/dominio/diaDoMes';
 import { periodoDoDia, somarDias, type FimDeSemana } from '@/dominio/periodo';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
@@ -16,21 +16,25 @@ export default function TelaDeEntradaFixa() {
   const carregado = useConsulta(async (r) => {
     const [existente, meios, entradas] = await Promise.all([id ? r.entradaFixa(Number(id)) : null, r.meios(), r.entradasFixas()]);
     const vale = meios.find((m) => m.tipo === 'vale' && m.id === (existente?.meioId ?? Number(parametros.vale))) ?? null;
-    const primeira = !entradas.some(caiNaConta);
+    const daConta = entradas.find(caiNaConta);
+    const primeira = !daConta;
+    const defineCiclo = !vale && (existente ? daConta?.id === existente.id : primeira);
     const desconto = meios.find(ehConvenio)?.desconto;
     const temConvenio = !vale && desconto?.doMeuSalario === true && desconto.entradaId === (existente?.id ?? null);
-    return { existente, vale, contas: meios.filter(ehConta), primeira, temConvenio };
+    return { existente, vale, contas: meios.filter(ehConta), primeira, defineCiclo, temConvenio };
   }, [id, parametros.vale]);
   return (
     <>
-      <Stack.Screen options={{ title: carregado?.vale ? 'Recarga do vale' : id ? 'Editar entrada fixa' : carregado?.primeira === false ? 'Nova entrada fixa' : 'Seu salário' }} />
+      <Stack.Screen options={{ title: carregado?.vale ? 'Recarga do vale' : id ? carregado?.existente?.descricao ?? '' : carregado?.primeira === false ? 'Nova receita fixa' : 'Seu salário' }} />
       {carregado ? <Formulario {...carregado} /> : null}
     </>
   );
 }
 
-function Formulario({ existente, vale, contas, primeira, temConvenio }: {
+function Formulario({ existente, vale, contas, primeira, defineCiclo, temConvenio }: {
   existente: EntradaFixa | null; vale: Meio | null; contas: Meio[]; primeira: boolean; temConvenio: boolean;
+  /** Só a receita que define o ciclo do Resumo diz até quando ela tem de durar. */
+  defineCiclo: boolean;
 }) {
   const repo = useRepositorio();
   const [descricao, setDescricao] = useState(existente?.descricao ?? vale?.nome ?? (primeira ? 'Salário' : ''));
@@ -41,8 +45,12 @@ function Formulario({ existente, vale, contas, primeira, temConvenio }: {
   const [novaConta, setNovaConta] = useState('');
   const [ocupado, setOcupado] = useState(false);
 
+  // O salário pode estar em uma conta que já saiu da lista: aí a escolha aparece mesmo com uma só, para dar para corrigir.
+  // Decidido ao abrir, senão a escolha sumiria no toque que a corrige.
+  const [soEsta] = useState(contas.length === 1 && contas[0]!.tipo === 'conta' && contas[0]!.id === meioId);
   const dia = lerDiaDoMes(textoDoDia);
-  const pronto = descricao.trim() !== '' && valor > 0 && dia !== null && (meioId !== null || novaConta.trim() !== '');
+  const falta = valor === 0 ? 'Falta o valor' : descricao.trim() === '' ? 'Falta o nome' : dia === null ? 'Falta o dia em que cai'
+    : meioId === null && novaConta.trim() === '' ? 'Falta a conta' : null;
   const proximo = dia === null ? null : periodoDoDia(periodoDoDia(hoje(), { dia, fimDeSemana }).fim, { dia, fimDeSemana });
 
   async function salvar() {
@@ -60,38 +68,42 @@ function Formulario({ existente, vale, contas, primeira, temConvenio }: {
     }
   }
 
+  const tirar = vale ? 'Tirar a recarga mensal' : `Tirar ${existente?.descricao}`;
   async function remover() {
     const espera = temConvenio ? ' As compras do convênio esperam até você dizer de qual salário saem.' : '';
-    if (!(await confirmar(vale ? 'Remover a recarga mensal?' : `Remover ${existente!.descricao}?`,
-      `O que já foi confirmado continua nos lançamentos. As previsões somem.${espera}`, 'Remover'))) return;
+    if (!(await confirmar(`${tirar}?`, `O que já foi confirmado continua nos lançamentos. As previsões somem.${espera}`, 'Tirar'))) return;
     await repo.removerEntradaFixa(existente!.id);
     router.back();
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={salvar} ocupado={ocupado} desativado={!pronto} />}>
+    <Tela rodape={
+      <>
+        {proximo ? (
+          <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>
+            {`${vale ? 'Próxima' : 'Próximo'} em ${diaCurto(proximo.inicio)}${!defineCiclo ? '' : `, para o que vence até ${diaCurto(somarDias(proximo.fim, -1))}`}. Feriado não muda o dia.`}
+          </Texto>
+        ) : null}
+        <Botao titulo={falta ?? 'Salvar'} aoTocar={salvar} ocupado={ocupado} desativado={falta !== null} />
+      </>
+    }>
       <CampoDeValor valor={valor} aoMudar={setValor} jaAberto={!existente} />
-      {temConvenio ? <Texto tipo="nota" cor="suave">Informe o valor de antes do desconto do convênio. O Centavo desconta as compras que você lançar.</Texto> : null}
+      {temConvenio ? <Texto tipo="nota" cor="suave">Ponha o valor de antes do convênio: o app desconta as compras dele.</Texto> : null}
       <Campo rotulo="Nome" value={descricao} onChangeText={setDescricao} maxLength={40} placeholder="Salário, adiantamento, aluguel…" />
-      <Campo rotulo="Dia em que cai" value={textoDoDia} onChangeText={setTextoDoDia} keyboardType="number-pad" maxLength={2} placeholder="1 a 31" />
-      <Secao titulo="Se cair em fim de semana">
+      <Campo rotulo="Dia em que cai" value={textoDoDia} onChangeText={setTextoDoDia} erro={erroNoDia(textoDoDia)} keyboardType="number-pad" maxLength={2} placeholder="1 a 31" />
+      <Secao rotulo="Se cair em fim de semana">
         <Escolha valor={fimDeSemana} aoEscolher={setFimDeSemana} opcoes={[
-          { valor: 'antecipa', rotulo: 'Cai na sexta' },
-          { valor: 'adia', rotulo: 'Cai na segunda' },
+          { valor: 'antecipa', rotulo: 'Sexta' },
+          { valor: 'adia', rotulo: 'Segunda' },
           { valor: 'mantem', rotulo: 'Não muda' },
         ]} />
       </Secao>
-      {vale ? null : contas.length > 0 ? (
-        <Secao titulo="Conta">
+      {vale || soEsta ? null : contas.length > 0 ? (
+        <Secao rotulo="Cai em qual conta">
           <Escolha valor={meioId} aoEscolher={setMeioId} opcoes={contas.map((c) => ({ valor: c.id, rotulo: c.nome }))} />
         </Secao>
       ) : <Campo rotulo="Conta em que cai" value={novaConta} onChangeText={setNovaConta} maxLength={40} placeholder="Conta Itaú" />}
-      {proximo ? (
-        <Texto cor="suave">
-          {`O próximo cai em ${diaCurto(proximo.inicio)}${vale ? '' : ` e cobre o que vence até ${diaCurto(somarDias(proximo.fim, -1))}`}. Feriados não são considerados.`}
-        </Texto>
-      ) : null}
-      {existente ? <Botao titulo="Remover" tipo="perigo" aoTocar={remover} /> : null}
+      {existente ? <Botao titulo={tirar} tipo="perigo" aoTocar={remover} /> : null}
     </Tela>
   );
 }

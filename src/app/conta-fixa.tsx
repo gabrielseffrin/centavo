@@ -4,7 +4,7 @@ import { jaLancadosQuePagam, lerContas, nomeDaOcorrencia, type JaLancado } from 
 import { ehCartao, ehConta, type Categoria, type ContaGravada, type Meio, type Ocorrencia } from '@/dados/repositorio';
 import { identidade, proximoVencimento, saiEm } from '@/dominio/contasFixas';
 import { competenciaDoDia, diaCurto, hoje } from '@/dominio/datas';
-import { lerDiaDoMes } from '@/dominio/diaDoMes';
+import { erroNoDia, lerDiaDoMes } from '@/dominio/diaDoMes';
 import { formatarReais } from '@/dominio/dinheiro';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
@@ -21,7 +21,7 @@ export default function TelaDeContaFixa() {
   }, [id]);
   return (
     <>
-      <Stack.Screen options={{ title: id ? 'Editar conta fixa' : 'Nova conta fixa' }} />
+      <Stack.Screen options={{ title: id ? carregado?.existente?.descricao ?? '' : 'Nova conta fixa' }} />
       {carregado ? <Formulario {...carregado} /> : null}
     </>
   );
@@ -45,6 +45,7 @@ function Formulario({ existente, respondida, meios, categorias }: {
   const ciclo = meio && ehCartao(meio) ? meio.ciclo : null;
   const conta = nome !== '' && valor > 0 && dia !== null && meio
     ? { id: existente?.id ?? 0, descricao: nome, valor, dia, ciclo, criadaEm: existente?.criadaEm ?? agora, encerradaEm: null, ...identidade(nome, []) } : null;
+  const falta = valor === 0 ? 'Falta o valor' : nome === '' ? 'Falta o nome' : dia === null ? `Falta o dia em que ${ciclo ? 'é cobrada' : 'vence'}` : meio ? 'Salvar' : 'Falta dizer como paga';
   const vence = conta && proximoVencimento(conta, respondida, agora);
   const pedido = [nome, valor, dia, meioId].join('|');
   const jaLancados = useConsulta(async (r) => (conta && !existente ? { pedido, achados: await jaLancadosQuePagam(r, conta, agora) } : null), [pedido, agora]);
@@ -79,38 +80,42 @@ function Formulario({ existente, respondida, meios, categorias }: {
   if (meios.length === 0) {
     return (
       <Tela>
-        <Texto>Antes da conta fixa, cadastre o cartão ou a conta com que você paga.</Texto>
-        <Botao titulo="Cadastrar" aoTocar={() => router.replace('/meio/editar')} />
+        <Texto>Adicione antes o cartão ou a conta com que você paga.</Texto>
+        <Botao titulo="Adicionar" aoTocar={() => router.replace('/meio/editar')} />
       </Tela>
     );
   }
 
   return (
-    <Tela rodape={<Botao titulo="Salvar" aoTocar={() => void salvar()} ocupado={ocupado} desativado={!conta} />}>
+    <Tela rodape={
+      <>
+        {conta && vence ? (
+          <Texto tipo="nota" cor="suave" style={{ textAlign: 'center' }}>
+            {`Próxima em ${diaCurto(vence)}${ciclo ? `, na fatura que vence em ${diaCurto(saiEm({ conta, mes: competenciaDoDia(vence), dia: vence }, agora))}` : ''}`}
+          </Texto>
+        ) : null}
+        <Botao titulo={falta} aoTocar={() => void salvar()} ocupado={ocupado} desativado={!conta} />
+      </>
+    }>
       <CampoDeValor valor={valor} aoMudar={setValor} jaAberto={!existente} />
-      <Texto tipo="nota" cor="suave">Se o valor muda todo mês, ponha o último. Depois, o app usa sempre o último que você pagou.</Texto>
+      <Texto tipo="nota" cor="suave">{existente ? 'Vale até o próximo pagamento. Depois, o app usa o último pago.' : 'Muda todo mês? Ponha o último valor.'}</Texto>
       <Campo rotulo="Nome" value={descricao} onChangeText={setDescricao} maxLength={40} placeholder="Aluguel, internet, assinatura…" />
-      <Campo rotulo={ciclo ? 'Dia em que é cobrada' : 'Dia em que vence'} value={textoDoDia} onChangeText={setTextoDoDia} keyboardType="number-pad" maxLength={2} placeholder="1 a 31" />
-      <Secao titulo="Pago com">
+      <Campo rotulo={ciclo ? 'Dia em que é cobrada' : 'Dia em que vence'} value={textoDoDia} onChangeText={setTextoDoDia} erro={erroNoDia(textoDoDia)} keyboardType="number-pad" maxLength={2} placeholder="1 a 31" />
+      <Secao rotulo="Pago com">
         <Escolha valor={meioId} aoEscolher={setMeioId} opcoes={meios.map((m) => ({ valor: m.id, rotulo: m.nome }))} />
       </Secao>
-      {conta && vence ? (
-        <Texto cor="suave">
-          {ciclo ? `A próxima é em ${diaCurto(vence)} e sai na fatura que vence em ${diaCurto(saiEm({ conta, mes: competenciaDoDia(vence), dia: vence }, agora))}.` : `A próxima vence em ${diaCurto(vence)}.`}
-        </Texto>
-      ) : null}
       {achados.length > 0 ? (
-        <Secao titulo="Já lançou o pagamento?">
+        <Secao rotulo="Já lançou o pagamento?">
           <Cartela>
             {achados.map((a) => (
               <Linha key={a.gasto.id} icone="receipt-outline" titulo={a.gasto.nome} detalhe={`${formatarReais(a.gasto.valor)} em ${diaCurto(a.gasto.dia)}. Seria ${nomeDaOcorrencia(nome, a.mes)}`}
                 direita={<Botao titulo="É este" tipo="vazado" aoTocar={() => void salvar(a)} desativado={ocupado} />} />
             ))}
           </Cartela>
-          <Texto tipo="nota" cor="suave">Tocar em É este já salva a conta, e o app aprende como ela aparece no banco.</Texto>
+          <Texto tipo="nota" cor="suave">“É este” já salva a conta.</Texto>
         </Secao>
       ) : null}
-      <Secao titulo="Categoria">
+      <Secao rotulo="Categoria (opcional)">
         <Escolha valor={categoriaId} aoEscolher={(c) => setCategoriaId(c === categoriaId ? null : c)} opcoes={categorias.map((c) => ({ valor: c.id, rotulo: c.nome, icone: c.icone }))} />
       </Secao>
       {existente && !existente.encerradaEm ? <Botao titulo="Não pago mais" tipo="perigo" aoTocar={() => void encerrar()} desativado={ocupado} /> : null}
