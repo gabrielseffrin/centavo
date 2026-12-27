@@ -4,6 +4,7 @@ import {
 import type { Dia } from '@/dominio/datas';
 import type { FormaDePagamento, Leitura, NotaLida } from '@/dominio/nota';
 import { SEM_PARCELAS_NO_PAPEL } from '@/dominio/nota/pagamento';
+import { comMaiuscula } from '@/dominio/texto';
 
 type Lidos = Pick<DadosDoLancamento, 'valor' | 'data' | 'descricao' | 'parcelas' | 'meioId'>;
 /** `lembrete`: já conferido, ou só para lembrar. Não conta no que falta conferir. */
@@ -32,7 +33,7 @@ const PAGO_COM: Record<FormaDePagamento, { dito: string; tipos: TipoDeMeio[] }> 
   outra: { dito: 'de outro jeito, ou de mais de um', tipos: [] },
 };
 
-const frase = (texto: string) => `${texto[0]!.toUpperCase()}${texto.slice(1)}.`;
+const frase = (texto: string) => `${comMaiuscula(texto)}.`;
 const pergunta = <T>(lido: Leitura<T>): Duvida<T> | undefined =>
   ('candidatos' in lido ? { texto: frase(lido.porque), opcoes: lido.candidatos, lembrete: lido.porque === SEM_PARCELAS_NO_PAPEL } : undefined);
 
@@ -45,7 +46,7 @@ function escolherMeio(
   if (forma && !meio) {
     // Nenhum fica marcado: uma compra no vale cairia na fatura do cartão sem ninguém perceber.
     const saida = forma === 'outra' ? 'Escolha com o que lançar.'
-      : `Se não estiver na lista, cadastre ${forma === 'convenio' ? 'em Ajustes' : 'na Carteira'} e continue pelo Resumo.`;
+      : `Se não estiver na lista, ${forma === 'convenio' ? 'ligue em Ajustes' : 'adicione na Carteira'} e continue pelo Resumo.`;
     return { duvida: { texto: `Foi pago ${PAGO_COM[forma].dito}. ${saida}`, opcoes: [] } };
   }
   const conhecido = forma !== null && servem.filter((m) => doCartao.includes(m.id)).length === 1;

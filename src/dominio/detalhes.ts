@@ -1,5 +1,6 @@
 import { diaPorExtenso, type Dia } from './datas';
 import { dividirEmParcelas, formatarReais, type Centavos } from './dinheiro';
+import { comMaiuscula } from './texto';
 
 const NA_FRENTE = 4;
 
@@ -23,6 +24,5 @@ export function quandoFoi(dia: Dia, parcelas: number | null, valor: Centavos, ho
 
 /** O que foge do comum, junto da fatura. */
 export function juntarDetalhes(partes: (string | false | null | undefined)[]): string | undefined {
-  const texto = partes.filter(Boolean).join(', ');
-  return texto ? `${texto[0]!.toUpperCase()}${texto.slice(1)}` : undefined;
+  return comMaiuscula(partes.filter(Boolean).join(', ')) || undefined;
 }

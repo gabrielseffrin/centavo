@@ -1,3 +1,5 @@
+import { comMaiuscula } from './texto';
+
 /** Dia civil, "AAAA-MM-DD". Sem fuso: compra feita às 23h não pode mudar de dia. */
 export type Dia = string;
 /** Mês, "AAAA-MM". */
@@ -56,8 +58,7 @@ export function nomeDoMes(competencia: Competencia): string {
 
 /** Para títulos: "Dezembro de 2026". */
 export function mesPorExtenso(competencia: Competencia): string {
-  const nome = nomeDoMes(competencia);
-  return `${nome[0]!.toUpperCase()}${nome.slice(1)} de ${competencia.slice(0, 4)}`;
+  return `${comMaiuscula(nomeDoMes(competencia))} de ${competencia.slice(0, 4)}`;
 }
 
 export function diaCurto(dia: Dia): string {

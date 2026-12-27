@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { formatarReais, type Centavos } from '@/dominio/dinheiro';
+import { TAMANHO_MINIMO_DA_SENHA } from '@/dominio/senha';
 import { ControleDoTeclado, TecladoDeValor, useCampoDeDinheiro, type CampoAtivo } from './TecladoDeValor';
 import { espaco, fontes, raio, useCores, type Cores } from './tema';
 
@@ -18,6 +19,8 @@ const TAMANHOS = {
   corpo: { fontSize: 16, lineHeight: 22, fontFamily: fontes.normal },
   forte: { fontSize: 16, lineHeight: 22, fontFamily: fontes.media },
   nota: { fontSize: 14, lineHeight: 19, fontFamily: fontes.normal },
+  /** O nome de um campo ou de um grupo de um formulário. */
+  rotulo: { fontSize: 14, lineHeight: 19, fontFamily: fontes.media },
 } as const;
 
 type PropsDeTexto = TextProps & { tipo?: keyof typeof TAMANHOS; cor?: keyof Cores };
@@ -127,9 +130,11 @@ export function TelaDeBlocos({ antes, blocos, depois, rodape }: { antes: ReactNo
   );
 }
 
-export function Secao({ titulo, acao, children }: { titulo?: string; acao?: ReactNode; children: ReactNode }) {
+/** `titulo` separa os blocos de uma lista. Em um formulário, `rotulo` tem o tamanho do nome dos campos. */
+export function Secao({ titulo, rotulo, acao, children }: { titulo?: string; rotulo?: string; acao?: ReactNode; children: ReactNode }) {
   return (
     <View style={{ gap: espaco.p }}>
+      {rotulo ? <Texto tipo="rotulo" cor="suave">{rotulo}</Texto> : null}
       {titulo ? (
         <View style={estilos.linhaEntre}>
           <Texto tipo="forte" cor="suave" style={{ flexShrink: 1 }}>{titulo}</Texto>
@@ -148,7 +153,9 @@ export function Cartela({ children, style, emenda }: { children: ReactNode; styl
 }
 
 type PropsDeBotao = {
-  titulo: string; aoTocar: () => void; tipo?: 'cheio' | 'vazado' | 'perigo';
+  titulo: string; aoTocar: () => void;
+  /** `claro`: uma ação à vista, ao lado de outra mais usada. */
+  tipo?: 'cheio' | 'claro' | 'vazado' | 'perigo';
   ocupado?: boolean; desativado?: boolean;
   /** Ao lado de uma linha, sem deixá-la mais alta. */
   justo?: boolean;
@@ -169,6 +176,7 @@ export function Botao({ titulo, aoTocar, tipo = 'cheio', ocupado = false, desati
         estilos.botao, justo && estilos.botaoJusto,
         // Desativado, o cheio continua legível: é nele que se lê o que falta preencher.
         tipo === 'cheio' && { backgroundColor: desativado ? cores.linha : cores.acento },
+        tipo === 'claro' && { backgroundColor: cores.acentoFraco },
         { opacity: desativado && tipo !== 'cheio' ? 0.45 : pressed ? 0.75 : 1 },
       ]}>
       {ocupado ? <ActivityIndicator color={cor} /> : <Text numberOfLines={2} style={[TAMANHOS.forte, { color: cor, textAlign: 'center' }]}>{titulo}</Text>}
@@ -193,20 +201,27 @@ export function BotaoDeIcone({ nome, rotulo, aoTocar, desativado = false, cheio 
 }
 
 /** `semRotulo`: o texto dentro do campo já basta, e o leitor de tela continua dizendo o nome. */
-export function Campo({ rotulo, erro, semRotulo = false, ...resto }: TextInputProps & { rotulo: string; erro?: string | null; semRotulo?: boolean }) {
+export function Campo({ rotulo, erro, semRotulo = false, direita, ...resto }: TextInputProps & {
+  rotulo: string; erro?: string | null; semRotulo?: boolean;
+  /** Um botão dentro do campo, no fim dele. */
+  direita?: ReactNode;
+}) {
   const cores = useCores();
   return (
     <View style={{ gap: 6 }}>
-      {semRotulo ? null : <Texto tipo="nota" cor="suave">{rotulo}</Texto>}
-      <TextInput
-        accessibilityLabel={rotulo}
-        placeholderTextColor={cores.suave}
-        {...resto}
-        style={[
-          TAMANHOS.corpo, estilos.campo,
-          { color: cores.tinta, backgroundColor: cores.superficie, borderColor: erro ? cores.alerta : cores.linha },
-        ]}
-      />
+      {semRotulo ? null : <Texto tipo="rotulo" cor="suave">{rotulo}</Texto>}
+      <View style={{ justifyContent: 'center' }}>
+        <TextInput
+          accessibilityLabel={rotulo}
+          placeholderTextColor={cores.suave}
+          {...resto}
+          style={[
+            TAMANHOS.corpo, estilos.campo, direita ? { paddingRight: 50 } : null,
+            { color: cores.tinta, backgroundColor: cores.superficie, borderColor: erro ? cores.alerta : cores.borda },
+          ]}
+        />
+        {direita ? <View style={{ position: 'absolute', right: 3 }}>{direita}</View> : null}
+      </View>
       {erro ? <Texto tipo="nota" cor="alerta" accessibilityLiveRegion="polite">{erro}</Texto> : null}
     </View>
   );
@@ -231,9 +246,9 @@ export function CampoDeReais({ rotulo, valor, aoMudar }: PropsDeDinheiro & { rot
   const { visao, ativo, abrir } = useCampoDeDinheiro(valor, aoMudar);
   return (
     <View style={{ gap: 6 }}>
-      <Texto tipo="nota" cor="suave">{rotulo}</Texto>
+      <Texto tipo="rotulo" cor="suave">{rotulo}</Texto>
       <Pressable ref={visao} {...acessoAoValor(rotulo, valor, ativo)} onPress={abrir}
-        style={[estilos.campo, estilos.campoDeReais, { backgroundColor: cores.superficie, borderColor: ativo ? cores.acento : cores.linha }]}>
+        style={[estilos.campo, estilos.campoDeReais, { backgroundColor: cores.superficie, borderColor: ativo ? cores.acento : cores.borda }]}>
         <Texto cor={valor === 0 ? 'suave' : 'tinta'}>{formatarReais(valor)}</Texto>
         <Cursor visivel={ativo} altura={20} />
       </Pressable>
@@ -254,6 +269,19 @@ export const CampoDeSenha = (props: ComponentProps<typeof Campo>) => (
   <Campo secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" {...props} />
 );
 
+/** Onde se cria uma senha: diz a regra antes do erro, e deixa ver o que foi digitado. Para entrar, não: o app se abre na rua. */
+export function CampoDeSenhaNova(props: ComponentProps<typeof Campo>) {
+  const [aVista, setAVista] = useState(false);
+  return (
+    <View style={{ gap: 6 }}>
+      <CampoDeSenha placeholder={`${TAMANHO_MINIMO_DA_SENHA} caracteres ou mais`} {...props}
+        direita={<BotaoDeIcone nome={aVista ? 'eye-off-outline' : 'eye-outline'} rotulo={aVista ? 'Esconder a senha' : 'Mostrar a senha'} aoTocar={() => setAVista(!aVista)} />} />
+      {/* Embaixo, e não no campo: sem a marca de senha, o teclado poderia aprender o que se digita e sugerir depois em outro app. */}
+      {aVista && props.value ? <Texto accessibilityLabel={`Senha digitada: ${props.value}`}>{props.value}</Texto> : null}
+    </View>
+  );
+}
+
 type Opcao<T> = { valor: T; rotulo: string; icone?: string };
 
 const PAUSA_AO_ABRIR_MS = 400;
@@ -270,7 +298,7 @@ export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher, 
       {opcoes.map((o) => {
         const ativa = o.valor === valor;
         return (
-          <Pressable key={o.valor} accessibilityRole="radio" accessibilityState={{ checked: ativa }}
+          <Pressable key={o.valor} accessibilityRole="radio" accessibilityState={{ checked: ativa }} hitSlop={{ top: 4, bottom: 4 }}
             onPress={() => { if (Date.now() - abriuEm.current > PAUSA_AO_ABRIR_MS) aoEscolher(o.valor); }}
             style={[estilos.pilula, {
               backgroundColor: ativa ? cores.acentoFraco : cores.superficie,
@@ -293,7 +321,7 @@ export function Escolha<T extends string | number>({ opcoes, valor, aoEscolher, 
 }
 
 /** `aberta`, na linha que mostra ou esconde o resto ali mesmo: põe a seta e conta o estado ao leitor de tela. */
-export function Linha({ icone, titulo, linhasDoTitulo = 1, detalhe, alerta = false, direita, aberta, aoTocar }: {
+export function Linha({ icone, titulo, linhasDoTitulo = 2, detalhe, alerta = false, direita, aberta, aoTocar }: {
   icone?: string; titulo: string; linhasDoTitulo?: number; detalhe?: ReactNode; alerta?: boolean; direita?: ReactNode; aberta?: boolean; aoTocar?: () => void;
 }) {
   const conteudo = (
@@ -345,6 +373,36 @@ export function Interruptor({ rotulo, ligado, aoMudar }: { rotulo: string; ligad
   return (
     <Switch accessibilityLabel={rotulo} value={ligado} onValueChange={aoMudar}
       trackColor={{ true: cores.acento, false: cores.linha }} thumbColor={ligado ? cores.sobreAcento : cores.suave} />
+  );
+}
+
+/** A última linha de uma cartela, para pôr mais um na lista. */
+export function LinhaDeAdicionar({ titulo, aoTocar }: { titulo: string; aoTocar: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={aoTocar} style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      <Icone nome="add" cor="acento" />
+      <Texto tipo="forte" cor="acento" style={{ flex: 1 }}>{titulo}</Texto>
+    </Pressable>
+  );
+}
+
+/** Tocar em qualquer ponto da linha liga e desliga. A chave só mostra como está. */
+export function LinhaDeLigar({ icone, titulo, detalhe, ligado, aoMudar }: {
+  icone?: string; titulo: string; detalhe?: string; ligado: boolean; aoMudar: (ligado: boolean) => void;
+}) {
+  return (
+    <Pressable accessibilityRole="switch" accessibilityState={{ checked: ligado }} onPress={() => aoMudar(!ligado)}
+      style={({ pressed }) => [estilos.linha, { opacity: pressed ? 0.6 : 1 }]}>
+      {icone ? <Icone nome={icone} /> : null}
+      <View style={{ flex: 1 }}>
+        <Texto tipo="forte">{titulo}</Texto>
+        {detalhe ? <Texto tipo="nota" cor="suave">{detalhe}</Texto> : null}
+      </View>
+      {/* Sem isto, o leitor de tela anunciaria a mesma escolha duas vezes. */}
+      <View aria-hidden importantForAccessibility="no-hide-descendants" style={{ pointerEvents: 'none' }}>
+        <Interruptor rotulo={titulo} ligado={ligado} aoMudar={aoMudar} />
+      </View>
+    </Pressable>
   );
 }
 

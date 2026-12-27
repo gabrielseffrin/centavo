@@ -14,13 +14,14 @@ import { categoriasDaFrente, juntarDetalhes, quandoFoi } from '@/dominio/detalhe
 import { dividirEmParcelas, formatarReais, MAXIMO_DE_PARCELAS } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra } from '@/dominio/fatura';
 import { diaDoPagamento, mesDoDesconto, somarDias } from '@/dominio/periodo';
+import { comMaiuscula } from '@/dominio/texto';
 import type { AConferir, Duvida } from '@/nota/preencher';
 import { enviarLeitura } from '@/nota/relatorio';
 import { comoParteDe, compraParaLancar, conferirDaCompra, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, avisoCurto, confirmar, mensagemDe } from '@/ui/avisos';
-import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
+import { Botao, BotaoDeIcone, Campo, CampoDeValor, Cartela, Dinheiro, Escolha, Icone, Linha, LinhaDeLigar, Secao, Tela, Texto } from '@/ui/basico';
 import { Candidatos, ContasQuePaga, perguntarSeE } from '@/ui/Candidatos';
 import { EscolhaDeDono } from '@/ui/Dono';
 import { escolherDia } from '@/ui/escolherDia';
@@ -279,7 +280,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
     const qual = `${parcelas > 1 ? 'primeira fatura' : 'fatura'} vence ${diaCurto(vencimento)}`;
     const ajustada = dados.ajusteFatura !== 0;
     return {
-      icone: 'receipt-outline', titulo: `${qual[0]!.toUpperCase()}${qual.slice(1)}`, detalhe: ajustada ? 'Ajustada por você' : undefined,
+      icone: 'receipt-outline', titulo: comMaiuscula(qual), detalhe: ajustada ? 'Ajustada por você' : undefined,
       direita: setas(vencimento, diaCom, 'Fatura anterior', 'Próxima fatura'), resumo: `${qual}${ajustada ? ', ajustada por você' : ''}`,
       lancado: parcelas > 1 ? `Lançado. A primeira fatura vence ${diaCurto(vencimento)}` : `${estorno ? 'Estorno lançado' : 'Lançado'} na fatura de ${diaCurto(vencimento)}`,
     };
@@ -334,7 +335,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
   }
 
   const deQuem = entrada && pessoas.length > 0 ? (
-    <Secao titulo="É a parte de alguém no cartão?">
+    <Secao rotulo="É a parte de alguém no cartão?">
       <Escolha valor={parteDe?.id ?? 0} aoEscolher={(pessoaId) => setParteDe(pessoas.find((p) => p.id === pessoaId) ?? null)}
         opcoes={[{ valor: 0, rotulo: 'Não' }, ...pessoas.map((p) => ({ valor: p.id, rotulo: p.nome }))]} />
     </Secao>
@@ -408,7 +409,7 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         </Cartela>
       ))}
 
-      <Secao titulo={estorno ? 'Categoria da compra devolvida' : undefined}>
+      <Secao rotulo={estorno ? 'Categoria da compra devolvida' : undefined}>
         <Escolha valor={dados.categoriaId} aoEscolher={(c) => mudar({ categoriaId: c === dados.categoriaId ? null : c })}
           opcoes={(todas ? daVez : frente).map((c) => ({ valor: c.id, rotulo: c.nome, icone: c.icone }))} aoAbrir={temMais && !todas ? () => setTodas(true) : undefined} />
       </Secao>
@@ -419,14 +420,14 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
         <AvisoDeDuvida de={conferir.descricao} atual={dados.descricao} aoEscolher={(descricao) => mudar({ descricao })} />
       </View>
 
-      <Secao titulo={dados.tipo === 'gasto' ? 'Pago com' : 'Recebido em'}>
+      <Secao rotulo={dados.tipo === 'gasto' ? 'Pago com' : 'Recebido em'}>
         <Escolha valor={dados.meioId} aoEscolher={escolherMeio} opcoes={meios.map((m) => ({ valor: m.id, rotulo: m.nome }))} />
         <AvisoDeDuvida de={conferir.meioId ?? (meio ? undefined : { texto: 'Escolha com o que lançar.', opcoes: [] })} atual={dados.meioId} />
         {tipoAVista ? escolhaDoTipo : null}
       </Secao>
 
       {cartao && podemSer.length > 0 ? (
-        <Secao titulo="De quem é">
+        <Secao rotulo="De quem é">
           <EscolhaDeDono pessoas={podemSer} valor={donoId} aoEscolher={(pessoaId) => mudar({ pessoaId })} />
           {donoId ? <Texto tipo="nota" cor="suave">Fica na fatura, mas não entra nos seus gastos.</Texto> : null}
         </Secao>
@@ -454,15 +455,15 @@ function Formulario({ id, meios, categorias, existente, ultimoMeio, entradas, re
                 <AvisoDeDuvida de={conferir.parcelas} atual={parcelas} mostrar={(n) => (n === 1 ? 'À vista' : `${n}x`)} aoEscolher={(n) => mudar({ parcelas: n })} />
               </>
             ) : null}
-            {cobrado?.resumo ? <Linha {...cobrado} linhasDoTitulo={2} /> : null}
+            {cobrado?.resumo ? <Linha {...cobrado} /> : null}
             {podeSerConta && !nomeDaConta ? (
-              <Linha icone="repeat-outline" titulo="Repete todo mês" detalhe={repete ? `Conta fixa, todo dia ${Number(dados.data.slice(8))}` : 'Vira conta fixa'}
-                direita={<Interruptor rotulo="Repete todo mês" ligado={repete} aoMudar={(sim) => mudar({ contaFixa: sim ? 'nova' : existente?.contaFixaId ? null : undefined })} />} />
+              <LinhaDeLigar icone="repeat-outline" titulo="Repete todo mês" detalhe={repete ? `Conta fixa, todo dia ${Number(dados.data.slice(8))}` : 'Vira conta fixa'}
+                ligado={repete} aoMudar={(sim) => mudar({ contaFixa: sim ? 'nova' : existente?.contaFixaId ? null : undefined })} />
             ) : null}
             {tipoAVista ? null : escolhaDoTipo}
           </View>
         ) : null}
-        {cobrado && !cobrado.resumo ? <Linha {...cobrado} linhasDoTitulo={2} alerta direita={<Icone nome="chevron-forward" />} aoTocar={() => router.navigate('/convenio')} /> : null}
+        {cobrado && !cobrado.resumo ? <Linha {...cobrado} alerta direita={<Icone nome="chevron-forward" />} aoTocar={() => router.navigate('/convenio')} /> : null}
         {podeSerConta && daConta && nomeDaConta ? (
           <Linha icone="repeat-outline" titulo={nomeDaOcorrencia(nomeDaConta, daConta.mes)} detalhe="Conta fixa"
             direita={<Botao titulo="Não é" tipo="vazado" aoTocar={naoEhDaConta} />} />

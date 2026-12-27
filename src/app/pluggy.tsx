@@ -15,7 +15,7 @@ import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { avisar, confirmar, escolherEntre, mensagemDe } from '@/ui/avisos';
 import { Botao, BotaoDeIcone, Campo, CampoDeSenha, Cartela, Escolha, Icone, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { escolherDia } from '@/ui/escolherDia';
-import { comMaiuscula } from '@/ui/investimentos';
+import { comMaiuscula } from '@/dominio/texto';
 import { espaco } from '@/ui/tema';
 
 const SITE = 'https://passport.pluggy.ai/acesso-api';

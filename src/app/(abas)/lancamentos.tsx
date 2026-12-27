@@ -86,7 +86,7 @@ function DoMes({ mes, aoMudar, escolhido, aoFiltrar, aoBuscar }: PropsDoFiltro &
       {doBanco > 0 || parcelas.length > 0 ? (
         <Cartela>
           {doBanco > 0 ? (
-            <Linha icone="business-outline" linhasDoTitulo={2} titulo={`${doBanco} do banco para conferir`} direita={<Icone nome="chevron-forward" />} aoTocar={irAoBanco} />
+            <Linha icone="business-outline" titulo={`${doBanco} do banco para conferir`} direita={<Icone nome="chevron-forward" />} aoTocar={irAoBanco} />
           ) : null}
           <Parcelas parcelas={parcelas} sempreAbertas={visiveis.length === 0} />
         </Cartela>
@@ -106,7 +106,7 @@ function LinhaDoLancamento({ lancamento: l, tambem }: { lancamento: Lancamento; 
   // O valor à direita é o da compra inteira, e o que pesa no mês é a parcela.
   const parcelado = l.parcelas > 1 && `em ${l.parcelas}x de ${formatarReais(dividirEmParcelas(l.valor, l.parcelas).at(-1)!)}`;
   return (
-    <Linha icone={l.categoriaIcone ?? iconeSemCategoria(l.tipo, !ehEstorno(l))} linhasDoTitulo={2} titulo={l.descricao}
+    <Linha icone={l.categoriaIcone ?? iconeSemCategoria(l.tipo, !ehEstorno(l))} titulo={l.descricao}
       detalhe={[diaBreve(l.data), ehEstorno(l) && 'estorno', l.meioNome, l.donoNome, parcelado, tambem && `“${tambem}”`].filter(Boolean).join(', ')}
       aoTocar={() => router.push({ pathname: '/lancamento', params: { id: l.id } })}
       direita={<Dinheiro tipo="forte" valor={l.valor} cor={l.tipo === 'receita' ? 'positivo' : 'tinta'} />} />
@@ -157,7 +157,7 @@ function Parcelas({ parcelas, sempreAbertas }: { parcelas: ParcelaDoMes[]; sempr
   const aberta = sempreAbertas || tocada;
   return (
     <>
-      <Linha icone="layers-outline" linhasDoTitulo={2} titulo={parcelas.length === 1 ? '1 parcela de antes' : `${parcelas.length} parcelas de antes`}
+      <Linha icone="layers-outline" titulo={parcelas.length === 1 ? '1 parcela de antes' : `${parcelas.length} parcelas de antes`}
         aoTocar={sempreAbertas ? undefined : () => setTocada(!tocada)} aberta={sempreAbertas ? undefined : aberta}
         direita={<Dinheiro tipo="forte" valor={parcelas.reduce((soma, p) => soma + p.valor, 0)} />} />
       {aberta ? parcelas.map((p) => (

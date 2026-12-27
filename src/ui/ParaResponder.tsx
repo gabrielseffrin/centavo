@@ -45,7 +45,7 @@ export function ParaResponder({ perguntas }: { perguntas: Pergunta[] }) {
         // O botão fica fora da linha: dentro de uma que se toca, o leitor de tela não o encontraria.
         <View key={chave} style={{ flexDirection: 'row', alignItems: 'center', gap: espaco.p }}>
           <View style={{ flex: 1 }}>
-            <Linha icone={icone} titulo={titulo} linhasDoTitulo={2} detalhe={detalhe} alerta={alerta} aoTocar={aoTocar && (() => void fazer(aoTocar))}
+            <Linha icone={icone} titulo={titulo} detalhe={detalhe} alerta={alerta} aoTocar={aoTocar && (() => void fazer(aoTocar))}
               direita={<>
                 {valor === undefined ? null : <Dinheiro tipo="forte" valor={valor} />}
                 {aoTocar && !resposta ? <Icone nome="chevron-forward" /> : null}
@@ -55,7 +55,7 @@ export function ParaResponder({ perguntas }: { perguntas: Pergunta[] }) {
         </View>
       ))}
       {resto.length > 0 ? (
-        <Linha linhasDoTitulo={2} titulo={todas ? 'Mostrar menos' : `Mais ${resto.length} para responder`} aoTocar={() => setTodas(!todas)} aberta={todas} />
+        <Linha titulo={todas ? 'Mostrar menos' : `Mais ${resto.length} para responder`} aoTocar={() => setTodas(!todas)} aberta={todas} />
       ) : null}
     </Cartela>
   );

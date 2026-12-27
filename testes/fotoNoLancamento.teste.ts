@@ -145,7 +145,7 @@ describe('com o que foi pago', () => {
   it('sem o vale cadastrado, não deixa nenhum cartão marcado', async () => {
     const { dados, conferir } = await fotografar(nota('VALE ALIMENTACAO'));
     expect(dados.meioId).toBe(0);
-    expect(conferir.meioId?.texto).toBe('Foi pago com vale. Se não estiver na lista, cadastre na Carteira e continue pelo Resumo.');
+    expect(conferir.meioId?.texto).toBe('Foi pago com vale. Se não estiver na lista, adicione na Carteira e continue pelo Resumo.');
   });
 
   it('com dois cartões, pergunta na primeira vez e depois reconhece o final', async () => {

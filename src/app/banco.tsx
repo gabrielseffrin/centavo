@@ -10,6 +10,7 @@ import { valorPerto, type Reconhecida } from '@/dominio/contasFixas';
 import { diaBreve, diaCompleto, diaCurto, diaDeDate, diasEntre, hoje, type Dia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { somarDias } from '@/dominio/periodo';
+import { comMaiuscula } from '@/dominio/texto';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { comprasParaLancar, contaCerta, nomeNoBanco, type CompraParaLancar } from '@/pluggy/compras';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
@@ -68,7 +69,7 @@ export default function ParaConferir() {
   const recentes = compras.filter((c) => c.tratadaEm && c.tratadaEm >= somarDias(hoje(), -DIAS_TRATADOS));
   const jaLancadas = recentes.filter((c) => c.lancamentoId && !c.lancadaDaqui && !c.duvida);
   const deFora = recentes.filter((c) => !c.lancamentoId);
-  const nomeDo = (meioId: number) => meios.get(meioId) ?? 'Cartão removido';
+  const nomeDo = (meioId: number) => meios.get(meioId) ?? 'Cartão ou conta que você tirou';
   /** Onde a compra entra e, no cartão dividido, de quem ela é. */
   const entraEm = ({ meioId, donoNome }: CompraParaLancar) => [nomeDo(meioId), donoNome].filter(Boolean).join(', ');
   const pedacos = Array.from({ length: Math.ceil(certas.length / POR_PEDACO) }, (_, i) => certas.slice(i * POR_PEDACO, (i + 1) * POR_PEDACO));
@@ -92,7 +93,7 @@ export default function ParaConferir() {
     const entra = entradas.reduce((total, { dados }) => total + dados.valor, 0);
     const somas = [sai > 0 && `saem ${formatarReais(sai)}`, sai < 0 && `voltam ${formatarReais(-sai)} em estornos`, entra > 0 && `entram ${formatarReais(entra)}`].filter(Boolean).join(' e ');
     const avisos = [
-      somas && `${somas[0]!.toUpperCase()}${somas.slice(1)}.`,
+      somas && `${comMaiuscula(somas)}.`,
       semCategoria > 0 && (certas.length === 1 ? 'Vai sem categoria.' : `${semCategoria} ${semCategoria === 1 ? 'vai' : 'vão'} sem categoria.`),
       // O app pode não ter reconhecido quem mandou, e a parte de alguém não é receita.
       entradas.length > 0 && devem.length > 0 && `Se ${certas.length === 1 ? 'é' : 'algum é'} a parte de ${devem.join(' ou de ')}, toque nele antes.`,
@@ -158,7 +159,7 @@ export default function ParaConferir() {
             {busca.problemas.length > 0 ? (
               <Cartela>
                 {busca.problemas.map((problema) => (
-                  <Linha key={problema} icone="alert-circle-outline" titulo="O banco precisa de atenção" linhasDoTitulo={2} detalhe={problema} alerta
+                  <Linha key={problema} icone="alert-circle-outline" titulo="O banco precisa de atenção" detalhe={problema} alerta
                     aoTocar={() => router.navigate('/pluggy')} direita={<Icone nome="chevron-forward" />} />
                 ))}
               </Cartela>
@@ -216,7 +217,7 @@ function LinhaDaCompra({ compra, onde, categorias }: { compra: CompraParaLancar;
   const antes = [quandoFoi(compra.dia), compra.paga && 'conta fixa', entrou ? 'entrou' : dados.tipo === 'receita' && 'estorno'].filter(Boolean).join(', ');
   const depois = `${onde}${dados.parcelas > 1 ? `, em ${dados.parcelas}x` : ''}${dados.descricao === noBanco ? '' : `. No banco: ${noBanco}`}`;
   return (
-    <Linha icone={categorias.find((c) => c.id === dados.categoriaId)?.icone ?? iconeSemCategoria(dados.tipo, entrou)} linhasDoTitulo={2}
+    <Linha icone={categorias.find((c) => c.id === dados.categoriaId)?.icone ?? iconeSemCategoria(dados.tipo, entrou)}
       // Já diz de que mês é: na conta fixa, o nome sozinho não conta que ela fica paga.
       titulo={compra.paga ? nomeDaOcorrencia(compra.paga.conta.descricao, compra.paga.mes) : dados.descricao}
       detalhe={<>{antes}, {dados.categoriaId === null ? <><Texto tipo="nota" cor="alerta">sem categoria</Texto>, </> : null}{depois}</>} aoTocar={() => abrir(compra)}
