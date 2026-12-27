@@ -9,6 +9,7 @@ import { setBackgroundColorAsync } from 'expo-system-ui';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAgenda } from '@/lembretes/useAgenda';
 import { MODO_DE_TESTE } from '@/seguranca/modoDeTeste';
 import { ProvedorDeSessao, useSessao } from '@/seguranca/Sessao';
 import { Abertura } from '@/ui/Abertura';
@@ -60,6 +61,7 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
 function Telas({ prontas }: { prontas: boolean }) {
   const cores = useCores();
   const { fase, desfeitas } = useSessao();
+  useAgenda();
   if (!prontas) return <View style={{ flex: 1, backgroundColor: cores.fundo }} />;
   // As telas só existem com o cofre aberto: trancar desmonta tudo o que mostrava dados.
   if (fase !== 'aberto') return <Acesso key={desfeitas} />;

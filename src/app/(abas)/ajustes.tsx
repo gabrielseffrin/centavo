@@ -10,6 +10,7 @@ import { testarBloqueio } from '@/pluggy/bloqueio';
 import { useConsulta, useSessao } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
 import { avisar, confirmar, mensagemDe } from '@/ui/avisos';
+import { AvisosDoCelular } from '@/ui/AvisosDoCelular';
 import { Botao, CampoDeSenha, Cartela, Icone, Interruptor, Linha, Secao, Tela, Texto } from '@/ui/basico';
 import { descreverConvenio } from '@/ui/descreverConvenio';
 import { espaco } from '@/ui/tema';
@@ -78,6 +79,7 @@ export default function Ajustes() {
             detalhe={pluggy?.ligada ? pluggy.bancos || 'Falta adicionar um banco' : pluggy?.bancos ? 'Faltam as chaves da Pluggy' : 'Desligada. Opcional, pela Pluggy'} />
         </Cartela>
       </Secao>
+      <AvisosDoCelular />
       <Secao titulo="Proteção">
         <Cartela>
           {aparelhoTemBiometria() ? (

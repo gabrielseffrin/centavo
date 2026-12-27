@@ -13,6 +13,7 @@ import { acompanhar, descreverVencimento, pedeAtencao } from '@/dominio/investim
 import { periodoDoDia, somarDias } from '@/dominio/periodo';
 import { fraseDaSobra, fraseDoMes } from '@/dominio/sobra';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
+import { avisosMudos } from '@/lembretes/mudos';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
 import { Abrindo } from '@/ui/Abertura';
 import { Barra, Botao, Cartela, Dinheiro, Icone, Linha, LinhaQueAbre, Secao, SeletorDeMes, Tela, Texto, Total } from '@/ui/basico';
@@ -34,6 +35,7 @@ export default function Resumo() {
   const faturas = useConsulta(async (r) => faturasDeAgora(r, agora, regraDoCiclo(await r.entradasFixas())), [agora]);
   const resumo = useConsulta((r) => carregarResumo(r, mes, agora), [mes, agora]);
   const backup = useConsulta(lerBackupFeito);
+  const semAvisos = useConsulta(avisosMudos);
   const investimentos = useConsulta((r) => r.investimentos());
   const doBanco = useConsulta(async (r) => {
     const aConfirmar = await previstasParaConfirmar(r, agora);
@@ -50,7 +52,7 @@ export default function Resumo() {
   // Sem internet, ou se o app trancar no meio, a próxima abertura busca.
   useEffect(() => { buscarCompras(repo).catch(() => {}); }, [repo]);
 
-  if (!faturas || !resumo || !investimentos || !backup || !doBanco || !divisao || !gastos) return <Abrindo />;
+  if (!faturas || !resumo || !investimentos || !backup || !doBanco || !divisao || !gastos || semAvisos === undefined) return <Abrindo />;
 
   const { regra, periodo, aPagar, proximos, fixasPorMes } = resumo;
   const mesDeAgora = periodoDoDia(agora, regra).mes;
@@ -66,6 +68,9 @@ export default function Resumo() {
     },
     doBanco.problema && {
       chave: 'problema', fixa: true, icone: 'alert-circle-outline', titulo: 'O banco precisa de atenção', detalhe: doBanco.problema, alerta: true, aoTocar: () => router.push('/pluggy'),
+    },
+    semAvisos && {
+      chave: 'avisos', fixa: true, icone: 'notifications-off-outline', titulo: 'O Android bloqueou os avisos', detalhe: 'Libere ou desligue em Ajustes', alerta: true, aoTocar: () => router.navigate('/ajustes'),
     },
     doBanco.paraConferir > 0 && {
       chave: 'banco', icone: 'business-outline', titulo: `${doBanco.paraConferir} do banco para conferir`,

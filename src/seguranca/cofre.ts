@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import type { Banco } from '@/dados/banco';
 import { migrar } from '@/dados/esquema';
 import { SEM_FALHAS, emDia, esperaRestante, type Tentativas } from '@/dominio/tentativas';
+import { limpar, marcar } from '@/lembretes/agenda';
 import { abrirArquivo, apagarBanco, arquivoDoBanco } from './arquivos';
 import { apagarPlanilhas } from './planilha';
 import { chaveCrua, textoSQL, trocarChave, usarChave } from './sqlcipher';
@@ -207,8 +208,8 @@ export async function biometriaAtiva(): Promise<boolean> {
 /** `naFrente` diz se o app está na tela. Fora dela o pedido nunca termina, como em `abrirComBiometria`. */
 export async function ativarBiometria(senha: string, naFrente: () => boolean): Promise<void> {
   const chave = await lerChave(senha);
-  await SecureStore.setItemAsync(BIOMETRIA, chave, OPCOES_BIOMETRIA);
   if (!naFrente()) throw new Error('A biometria só pode ser ativada com o app na tela.');
+  await SecureStore.setItemAsync(BIOMETRIA, chave, OPCOES_BIOMETRIA);
   await SecureStore.setItemAsync(BIOMETRIA_ATIVA, '1');
 }
 
@@ -241,4 +242,6 @@ export async function apagarTudo(): Promise<void> {
   for (const nome of [COFRE, COFRE_NOVO, DADOS]) apagarBanco(nome);
   await SecureStore.deleteItemAsync(PIMENTA);
   apagarPlanilhas();
+  await marcar([]);
+  await limpar();
 }

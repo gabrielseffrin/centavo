@@ -1,7 +1,10 @@
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState, View } from 'react-native';
 import type { Banco } from '@/dados/banco';
+import { lembretes } from '@/dados/lembretes';
 import { Repositorio } from '@/dados/repositorio';
+import { hoje } from '@/dominio/datas';
+import { marcar } from '@/lembretes/agenda';
 import { apagarRelatorio } from '@/nota/relatorio';
 import { limparBackupsTemporarios } from './backup';
 import { responderPergunta } from './perguntar';
@@ -36,11 +39,11 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
   const [versao, setVersao] = useState(0);
   const repoAtual = useRef<Repositorio | null>(null);
   const relogio = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const quantasSaidas = useRef(0);
+  const [desfeitas, setDesfeitas] = useState(0);
   const abertoLonge = useRef<{ banco: Banco; ligado: number; hora: number } | null>(null);
 
   const reavaliar = useCallback(() => estadoDoCofre().then(setFase), []);
-  const quantasSaidas = useRef(0);
-  const [desfeitas, setDesfeitas] = useState(0);
 
   const trancar = useCallback(async () => {
     clearTimeout(relogio.current);
@@ -51,6 +54,8 @@ export function ProvedorDeSessao({ children }: { children: ReactNode }) {
     repoAtual.current = null;
     setRepo(null);
     setFase('carregando');
+    // Uma gravação que ainda esperava a vez termina com as telas já fechadas, sem `useAgenda` para refazer os avisos.
+    await aberto.exclusivo(async () => marcar(await lembretes(aberto, hoje()))).catch(() => {});
     await aberto.fechar();
     await reavaliar();
   }, [reavaliar]);

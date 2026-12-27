@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { arquivoDoBanco, caminhoDe } from '@/seguranca/arquivos';
 import * as cofre from '@/seguranca/cofre';
 import { Repositorio } from '@/dados/repositorio';
+import { marcar } from '@/lembretes/agenda';
+import { agendaFalsa } from './falsos/expo';
 import { digitalNovaCadastrada, encherArmazenamento, esvaziar, reabrirApp, recusarBiometria } from './falsos/expo-secure-store';
 import { pastaPadraoDoSQLite } from './falsos/expo-file-system';
 import { temSQLCipher } from './falsos/expo-sqlite';
@@ -87,6 +89,13 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
     await (await cofre.abrirComSenha(SENHA)).closeAsync();
   });
 
+  it('apagar tudo também desmarca os avisos', async () => {
+    await marcar([{ dia: '2026-06-09', texto: 'Uma fatura vence amanhã' }]);
+    expect(agendaFalsa.lista).toContain('2026-06-09');
+    await cofre.apagarTudo();
+    expect(agendaFalsa.lista).toBe('[]');
+  });
+
   it('senhas enviadas juntas contam uma a uma', async () => {
     await (await cofre.criarCofre(SENHA)).closeAsync();
     const erros = await Promise.all(Array.from({ length: 8 }, (_, i) => cofre.abrirComSenha(`errada ${i}`).catch((e: unknown) => e)));
@@ -108,6 +117,12 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
     await (await cofre.abrirComSenha(SENHA)).closeAsync();
   });
 
+  it('não pede a biometria com o app fora da tela', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    await expect(cofre.ativarBiometria(SENHA, () => false)).rejects.toThrow('com o app na tela');
+    expect(await cofre.biometriaAtiva()).toBe(false);
+  });
+
   it('separa quem cancelou a biometria de quando ela falha', async () => {
     await (await cofre.criarCofre(SENHA)).closeAsync();
     await cofre.ativarBiometria(SENHA, () => true);
@@ -117,12 +132,6 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
       ['Lockout. Muitas tentativas', false, /excesso de tentativas/],
       ['Authentication is already in progress', false, /feche o app por completo/],
     ];
-  it('não pede a biometria com o app fora da tela', async () => {
-    await (await cofre.criarCofre(SENHA)).closeAsync();
-    await expect(cofre.ativarBiometria(SENHA, () => false)).rejects.toThrow('com o app na tela');
-    expect(await cofre.biometriaAtiva()).toBe(false);
-  });
-
     for (const [motivo, cancelada, mensagem] of casos) {
       recusarBiometria(motivo);
       const erro = await cofre.abrirComBiometria().catch((e: unknown) => e);
