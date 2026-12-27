@@ -1,0 +1,17 @@
+<!-- O símbolo de assets/simbolo/simbolo.svg. Na barra do Android, só a forma conta: a cor é dele. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+  android:width="24dp"
+  android:height="24dp"
+  android:viewportWidth="60"
+  android:viewportHeight="60">
+  <group
+    android:translateX="-24"
+    android:translateY="-24">
+    <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M74.644 35.083A28 28 0 1 0 63.577 80.311A1.6 1.6 0 0 0 64.533 78.261L61.831 70.837A1.6 1.6 0 0 0 59.780 69.881A16.9 16.9 0 1 1 66.460 42.583A1.6 1.6 0 0 0 68.721 42.681L74.545 37.344A1.6 1.6 0 0 0 74.644 35.083Z" />
+    <path
+      android:fillColor="#FFFFFFFF"
+      android:pathData="M81.973 55.221A28 28 0 0 1 71.998 75.449A2.0 2.0 0 0 1 68.941 72.989A21.517 21.517 0 0 0 71.368 64.170A2.0 2.0 0 0 0 70.236 62.258A8.2 8.2 0 1 1 81.973 55.221Z" />
+  </group>
+</vector>

@@ -40,7 +40,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     allowBackup: false,
     blockedPermissions: desenvolvimento ? NUNCA_USADAS : PERMISSOES_BLOQUEADAS,
     adaptiveIcon: {
-      backgroundColor: '#B4532A',
+      backgroundColor: '#A34A24',
       foregroundImage: './assets/android-icon-foreground.png',
       monochromeImage: './assets/android-icon-monochrome.png',
     },
@@ -48,6 +48,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     'expo-router',
+    // As cores são o fundo do app (src/ui/tema.ts), e a largura é a do símbolo em src/ui/Abertura.tsx: a troca não aparece.
+    ['expo-splash-screen', {
+      backgroundColor: '#F2F5F3', image: './assets/abertura.png', imageWidth: 150,
+      dark: { backgroundColor: '#0F1412', image: './assets/abertura-escuro.png' },
+    }],
     ['expo-sqlite', { useSQLCipher: true, enableFTS: false }],
     'expo-secure-store',
     // O esquema exp+centavo só serve ao desenvolvimento; nas outras versões, dois apps responderiam por ele.

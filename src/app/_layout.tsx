@@ -9,8 +9,10 @@ import { setBackgroundColorAsync } from 'expo-system-ui';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAgenda } from '@/lembretes/useAgenda';
 import { MODO_DE_TESTE } from '@/seguranca/modoDeTeste';
 import { ProvedorDeSessao, useSessao } from '@/seguranca/Sessao';
+import { Abertura } from '@/ui/Abertura';
 import { Acesso } from '@/ui/Acesso';
 import { Texto } from '@/ui/basico';
 import { LugarDasPerguntas } from '@/ui/LugarDasPerguntas';
@@ -22,7 +24,9 @@ const useTelaProtegida = MODO_DE_TESTE ? () => {} : usePreventScreenCapture;
 export default function Raiz() {
   // Bloqueia prints e deixa a miniatura em branco na lista de apps recentes.
   useTelaProtegida();
-  const [prontas] = useFonts({ HankenGrotesk_400Regular, HankenGrotesk_500Medium, HankenGrotesk_700Bold });
+  const [carregadas, falha] = useFonts({ HankenGrotesk_400Regular, HankenGrotesk_500Medium, HankenGrotesk_700Bold });
+  // Sem a fonte do app, o Android usa a dele.
+  const prontas = carregadas || falha !== null;
   const { fundo } = useCores();
   // No Expo Go, do Android 11 ao 14, a janela encolhe com o teclado: sem isto, o lugar dele aparece branco.
   useEffect(() => { void setBackgroundColorAsync(fundo); }, [fundo]);
@@ -31,7 +35,7 @@ export default function Raiz() {
       <StatusBar style="auto" />
       {/* No Android, a pilha de telas não tem fundo próprio: sem este, as animações mostram o branco da janela. */}
       <SafeAreaProvider style={{ flex: 1, backgroundColor: fundo }}>
-        <LugarDasPerguntas><Conteudo fontesProntas={prontas} /></LugarDasPerguntas>
+        <Conteudo fontesProntas={prontas} />
       </SafeAreaProvider>
       {MODO_DE_TESTE ? <AvisoDeTeste /> : null}
     </ProvedorDeSessao>
@@ -49,11 +53,18 @@ function AvisoDeTeste() {
 }
 
 function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
-  const cores = useCores();
   const { fase } = useSessao();
-  if (!fontesProntas || fase === 'carregando') return <View style={{ flex: 1, backgroundColor: cores.fundo }} />;
+  const pronta = fontesProntas && fase !== 'carregando';
+  return <Abertura pronta={pronta}><LugarDasPerguntas><Telas prontas={pronta} /></LugarDasPerguntas></Abertura>;
+}
+
+function Telas({ prontas }: { prontas: boolean }) {
+  const cores = useCores();
+  const { fase, desfeitas } = useSessao();
+  useAgenda();
+  if (!prontas) return <View style={{ flex: 1, backgroundColor: cores.fundo }} />;
   // As telas só existem com o cofre aberto: trancar desmonta tudo o que mostrava dados.
-  if (fase !== 'aberto') return <Acesso />;
+  if (fase !== 'aberto') return <Acesso key={desfeitas} />;
   return (
     <Stack screenOptions={{
       headerStyle: { backgroundColor: cores.fundo },
