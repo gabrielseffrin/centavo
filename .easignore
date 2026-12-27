@@ -50,6 +50,7 @@ yarn-error.*
 /.claude
 /AGENTS.md
 /README.md
+/assets/telas
 /testes
 /ferramentas
 /.githooks
