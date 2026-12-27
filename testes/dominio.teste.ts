@@ -3,7 +3,7 @@ import { diaNoMes, diasEntre, diaPorExtenso, somarMeses } from '@/dominio/datas'
 import { comTecla, dividirEmParcelas, formatarReais, type Tecla } from '@/dominio/dinheiro';
 import { datasDaFatura, faturaDaCompra, situacaoDaFatura } from '@/dominio/fatura';
 import { problemaDaSenha } from '@/dominio/senha';
-import { esperaRestante } from '@/dominio/tentativas';
+import { emDia, esperaRestante, type Tentativas } from '@/dominio/tentativas';
 
 describe('dinheiro', () => {
   it('formata em reais', () => {
@@ -98,13 +98,31 @@ describe('fatura', () => {
 describe('tentativas de senha', () => {
   const agora = 1_000_000_000;
   it('libera as cinco primeiras e depois aumenta a espera', () => {
-    expect(esperaRestante({ falhas: 4, ultimaFalha: agora }, agora)).toBe(0);
-    expect(esperaRestante({ falhas: 5, ultimaFalha: agora }, agora)).toBe(30_000);
-    expect(esperaRestante({ falhas: 7, ultimaFalha: agora }, agora + 60_000)).toBe(240_000);
-    expect(esperaRestante({ falhas: 50, ultimaFalha: agora }, agora)).toBe(3_600_000);
+    expect(esperaRestante({ falhas: 4, quando: agora }, agora)).toBe(0);
+    expect(esperaRestante({ falhas: 5, quando: agora }, agora)).toBe(30_000);
+    expect(esperaRestante({ falhas: 7, quando: agora }, agora + 60_000)).toBe(240_000);
+    expect(esperaRestante({ falhas: 50, quando: agora }, agora)).toBe(3_600_000);
   });
-  it('voltar o relógio não encurta a espera', () => {
-    expect(esperaRestante({ falhas: 5, ultimaFalha: agora }, agora - 999_999)).toBe(30_000);
+  it('religar o aparelho recomeça a espera, sem perdoar as falhas', () => {
+    const religado = emDia({ falhas: 7, quando: agora }, 20_000);
+    expect(religado).toEqual({ falhas: 7, quando: 20_000 });
+    expect(esperaRestante(religado, 20_000)).toBe(300_000);
+    expect(esperaRestante(religado, 320_000)).toBe(0);
+  });
+  it('o que foi guardado antes, com a hora do Android, também recomeça', () => {
+    const antigas = { falhas: 5, ultimaFalha: 1_700_000_000_000 } as unknown as Tentativas;
+    expect(emDia(antigas, 9_000)).toEqual({ falhas: 5, quando: 9_000 });
+  });
+  it('a espera cumprida não volta ao religar, e a falha seguinte continua a crescer', () => {
+    const correndo = { falhas: 7, quando: agora };
+    expect(emDia(correndo, agora + 299_999)).toBe(correndo);
+    const cumprida = emDia(correndo, agora + 300_000);
+    expect(cumprida.falhas).toBe(7);
+    for (const ligadoHa of [0, 20_000, agora * 2]) {
+      expect(emDia(cumprida, ligadoHa)).toBe(cumprida);
+      expect(esperaRestante(cumprida, ligadoHa)).toBe(0);
+    }
+    expect(esperaRestante({ falhas: cumprida.falhas + 1, quando: 20_000 }, 20_000)).toBe(900_000);
   });
 });
 

@@ -98,6 +98,7 @@ function Entrar() {
   const [abrindo, setAbrindo] = useState(false);
   const [espera, setEspera] = useState(0);
   const jaPediu = useRef(false);
+  const emCurso = useRef(false);
 
   const usarBiometria = useCallback(async () => {
     setErro(null);
@@ -135,7 +136,8 @@ function Entrar() {
   }, [espera]);
 
   async function entrar() {
-    if (senha === '' || espera > 0 || abrindo) return;
+    if (senha === '' || espera > 0 || abrindo || emCurso.current) return;
+    emCurso.current = true;
     setOcupado(true);
     setErro(null);
     try {
@@ -145,6 +147,7 @@ function Entrar() {
       setSenha('');
       setEspera(await esperaParaTentar());
       setOcupado(false);
+      emCurso.current = false;
     }
   }
 
