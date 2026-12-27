@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
 import { lerBackupFeito } from '@/dados/backupFeito';
 import { descartarRascunhos } from '@/dados/rascunho';
 import { ehConvenio } from '@/dados/repositorio';
@@ -42,7 +42,7 @@ export default function Ajustes() {
 
   async function comSenha(senha: string) {
     if (pedido === 'biometria') {
-      await ativarBiometria(senha);
+      await ativarBiometria(senha, () => AppState.currentState === 'active');
       setBiometria(true);
       setPedido(null);
       return;

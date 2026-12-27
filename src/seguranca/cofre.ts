@@ -204,9 +204,11 @@ export async function biometriaAtiva(): Promise<boolean> {
   return (await SecureStore.getItemAsync(BIOMETRIA_ATIVA)) === '1' && aparelhoTemBiometria();
 }
 
-export async function ativarBiometria(senha: string): Promise<void> {
+/** `naFrente` diz se o app está na tela. Fora dela o pedido nunca termina, como em `abrirComBiometria`. */
+export async function ativarBiometria(senha: string, naFrente: () => boolean): Promise<void> {
   const chave = await lerChave(senha);
   await SecureStore.setItemAsync(BIOMETRIA, chave, OPCOES_BIOMETRIA);
+  if (!naFrente()) throw new Error('A biometria só pode ser ativada com o app na tela.');
   await SecureStore.setItemAsync(BIOMETRIA_ATIVA, '1');
 }
 

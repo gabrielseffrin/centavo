@@ -59,10 +59,10 @@ function Conteudo({ fontesProntas }: { fontesProntas: boolean }) {
 
 function Telas({ prontas }: { prontas: boolean }) {
   const cores = useCores();
-  const { fase } = useSessao();
+  const { fase, desfeitas } = useSessao();
   if (!prontas) return <View style={{ flex: 1, backgroundColor: cores.fundo }} />;
   // As telas só existem com o cofre aberto: trancar desmonta tudo o que mostrava dados.
-  if (fase !== 'aberto') return <Acesso />;
+  if (fase !== 'aberto') return <Acesso key={desfeitas} />;
   return (
     <Stack screenOptions={{
       headerStyle: { backgroundColor: cores.fundo },

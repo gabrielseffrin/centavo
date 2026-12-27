@@ -51,7 +51,7 @@ function CriarSenha({ aoRestaurar }: { aoRestaurar: () => void }) {
     try {
       const banco = await criarCofre(senha);
       if (biometria) {
-        await ativarBiometria(senha).catch(() =>
+        await ativarBiometria(senha, () => AppState.currentState === 'active').catch(() =>
           avisar('Biometria não ativada', 'Você pode ativar depois, em Ajustes.'));
       }
       abrir(banco);
@@ -89,7 +89,7 @@ const relogio = (ms: number) => {
 };
 
 function Entrar() {
-  const { abrir } = useSessao();
+  const { abrir, saidas } = useSessao();
   const [senha, setSenha] = useState('');
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -140,8 +140,9 @@ function Entrar() {
     emCurso.current = true;
     setOcupado(true);
     setErro(null);
+    const antes = saidas();
     try {
-      abrir(await abrirComSenha(senha));
+      abrir(await abrirComSenha(senha), antes);
     } catch (e) {
       setErro(mensagemDe(e));
       setSenha('');
@@ -184,7 +185,7 @@ function ChavesPerdidas({ aoRestaurar }: { aoRestaurar: () => void }) {
 }
 
 function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
-  const { abrir } = useSessao();
+  const { abrir, saidas } = useSessao();
   const [arquivo, setArquivo] = useState<{ uri: string; nome: string } | null>(null);
   const [senhaDoBackup, setSenhaDoBackup] = useState('');
   const [senha, setSenha] = useState('');
@@ -204,8 +205,9 @@ function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
     setErro(problema);
     if (problema) return;
     setOcupado(true);
+    const antes = saidas();
     try {
-      abrir(await restaurarBackup(new File(arquivo.uri), senhaDoBackup, senha));
+      abrir(await restaurarBackup(new File(arquivo.uri), senhaDoBackup, senha), antes);
     } catch (e) {
       setErro(mensagemDe(e));
       setOcupado(false);

@@ -96,7 +96,7 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
 
   it('biometria abre, e uma digital nova a invalida', async () => {
     await (await cofre.criarCofre(SENHA)).closeAsync();
-    await cofre.ativarBiometria(SENHA);
+    await cofre.ativarBiometria(SENHA, () => true);
     expect(await cofre.biometriaAtiva()).toBe(true);
     const aoLer = vi.fn();
     await (await cofre.abrirComBiometria(aoLer)).closeAsync();
@@ -110,13 +110,19 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
 
   it('separa quem cancelou a biometria de quando ela falha', async () => {
     await (await cofre.criarCofre(SENHA)).closeAsync();
-    await cofre.ativarBiometria(SENHA);
+    await cofre.ativarBiometria(SENHA, () => true);
     const casos: [motivo: string, cancelada: boolean, mensagem: RegExp][] = [
       ['User canceled the authentication. Cancelar', true, /não respondeu/],
       ['Unknown error (code: 5). Operação cancelada', true, /não respondeu/],
       ['Lockout. Muitas tentativas', false, /excesso de tentativas/],
       ['Authentication is already in progress', false, /feche o app por completo/],
     ];
+  it('não pede a biometria com o app fora da tela', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    await expect(cofre.ativarBiometria(SENHA, () => false)).rejects.toThrow('com o app na tela');
+    expect(await cofre.biometriaAtiva()).toBe(false);
+  });
+
     for (const [motivo, cancelada, mensagem] of casos) {
       recusarBiometria(motivo);
       const erro = await cofre.abrirComBiometria().catch((e: unknown) => e);
