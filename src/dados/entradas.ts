@@ -165,6 +165,11 @@ export type Prevista = EntradaDoPeriodo & {
   jaLancada: { id: number; descricao: string; valor: Centavos; data: Dia } | null;
 };
 
+/** As do banco que esperam a pessoa. O salário que ele já mostra tem a própria pergunta no Resumo, e aqui contaria duas vezes. */
+export async function quantasDoBanco(repo: Repositorio, previstas: Awaited<ReturnType<typeof previstasParaConfirmar>>): Promise<number> {
+  return await repo.quantasParaConferir() - previstas.filter((p) => p.noBanco).length;
+}
+
 /** As entradas fixas que o Resumo pergunta se já caíram. */
 export async function previstasParaConfirmar(repo: Repositorio, hoje: Dia): Promise<Prevista[]> {
   const previstas = await entradasAConfirmar(repo, hoje);

@@ -2,10 +2,10 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { lerBackupFeito } from '@/dados/backupFeito';
-import { previstasParaConfirmar } from '@/dados/entradas';
+import { previstasParaConfirmar, quantasDoBanco } from '@/dados/entradas';
 import { lerGastos, verMes } from '@/dados/gastos';
 import { caiNaConta, faturasDeAgora, finaisSemDono, partes, regraDoCiclo, resumo as carregarResumo, type Resumo as DadosDoResumo } from '@/dados/panorama';
-import { paraRetomar, prepararNovo, rascunho } from '@/dados/rascunho';
+import { paraRetomar, rascunho } from '@/dados/rascunho';
 import { competenciaDoDia, diaCurto, diasEntre, hoje, mesPorExtenso, nomeDoMes, somarMeses, type Competencia } from '@/dominio/datas';
 import { formatarReais } from '@/dominio/dinheiro';
 import { anteriorInteiro, limitesDoResumo } from '@/dominio/gastos';
@@ -14,12 +14,12 @@ import { periodoDoDia, somarDias } from '@/dominio/periodo';
 import { fraseDaSobra, fraseDoMes } from '@/dominio/sobra';
 import { buscarCompras, ultimaBusca } from '@/pluggy/busca';
 import { useConsulta, useRepositorio } from '@/seguranca/Sessao';
-import { confirmar } from '@/ui/avisos';
-import { Barra, Botao, BotaoDeIcone, Cartela, Dinheiro, Icone, Linha, LinhaQueAbre, Secao, SeletorDeMes, Tela, Texto, Total } from '@/ui/basico';
+import { Barra, Botao, Cartela, Dinheiro, Icone, Linha, LinhaQueAbre, Secao, SeletorDeMes, Tela, Texto, Total } from '@/ui/basico';
 import { ContasAPagar } from '@/ui/ContasAPagar';
 import { LinhaDeFatura } from '@/ui/LinhaDeFatura';
 import { LinhaDeGasto } from '@/ui/LinhaDeGasto';
 import { ParaResponder, perguntaDaEntrada, perguntaDoBackup, perguntaDosFinais, perguntasDasPartes, type Pergunta } from '@/ui/ParaResponder';
+import { descreverRascunho, querDescartar, RodapeDeLancar } from '@/ui/RodapeDeLancar';
 import { espaco } from '@/ui/tema';
 
 const DIAS_ATE_LEMBRAR_DO_BACKUP = 30;
@@ -32,10 +32,12 @@ export default function Resumo() {
   useFocusEffect(useCallback(() => setPendente(paraRetomar()), []));
   const faturas = useConsulta(async (r) => faturasDeAgora(r, agora, regraDoCiclo(await r.entradasFixas())), [agora]);
   const resumo = useConsulta((r) => carregarResumo(r, mes, agora), [mes, agora]);
-  const aConfirmar = useConsulta((r) => previstasParaConfirmar(r, agora), [agora]);
   const backup = useConsulta(lerBackupFeito);
   const investimentos = useConsulta((r) => r.investimentos());
-  const doBanco = useConsulta(async (r) => ({ novas: await r.quantasParaConferir(), problema: (await ultimaBusca(r)).problemas[0] }));
+  const doBanco = useConsulta(async (r) => {
+    const aConfirmar = await previstasParaConfirmar(r, agora);
+    return { aConfirmar, paraConferir: await quantasDoBanco(r, aConfirmar), problema: (await ultimaBusca(r)).problemas[0] };
+  }, [agora]);
   const divisao = useConsulta(async (r) => ({ semDono: await finaisSemDono(r), partes: await partes(r, agora) }), [agora]);
   const gastos = useConsulta(async (r) => {
     const [lidos, deHoje] = [await lerGastos(r), competenciaDoDia(agora)];
@@ -47,7 +49,7 @@ export default function Resumo() {
   // Sem internet, ou se o app trancar no meio, a próxima abertura busca.
   useEffect(() => { buscarCompras(repo).catch(() => {}); }, [repo]);
 
-  if (!faturas || !resumo || !aConfirmar || !investimentos || !backup || !doBanco || !divisao || !gastos) return null;
+  if (!faturas || !resumo || !investimentos || !backup || !doBanco || !divisao || !gastos) return null;
 
   const { regra, periodo, aPagar, proximos, fixasPorMes } = resumo;
   const mesDeAgora = periodoDoDia(agora, regra).mes;
@@ -55,35 +57,21 @@ export default function Resumo() {
   const temDados = gastos.temAlgum || investimentos.length > 0 || proximos.length > 0 || faturas.some((f) => f.total !== 0);
   const comecando = !temDados && !regra && faturas.length === 0 && fixasPorMes === 0 && resumo.entra === 0 && !outroMes;
 
-  const emAndamento = pendente && ([pendente.dados.descricao, pendente.dados.valor > 0 ? formatarReais(pendente.dados.valor) : '']
-    .filter(Boolean).join(', ') || 'Lido de uma foto');
-  const querDescartar = () => confirmar('Descartar o lançamento em andamento?', `${emAndamento} ainda não foi salvo.`, 'Descartar');
-  const novo = () => { prepararNovo(); router.push('/lancamento'); };
-  async function fotografar() {
-    // O que foi lido basta fotografar de novo; o que foi digitado se perderia.
-    prepararNovo();
-    if (rascunho.ler() && !(await querDescartar())) return;
-    rascunho.descartar();
-    router.navigate('/nota');
-  }
-
-  // O salário que o banco já mostra tem a pergunta dele logo abaixo.
-  const paraConferir = doBanco.novas - aConfirmar.filter((p) => p.noBanco).length;
   const backupVelho = !backup.ultimo || diasEntre(backup.ultimo, agora) > DIAS_ATE_LEMBRAR_DO_BACKUP;
   const perguntas = [
-    emAndamento && {
-      chave: 'rascunho', fixa: true, icone: 'create-outline', titulo: 'Lançamento em andamento', detalhe: emAndamento, aoTocar: () => router.push('/lancamento'),
-      resposta: { titulo: 'Descartar', perigo: true, dar: async () => { if (await querDescartar()) { rascunho.descartar(); setPendente(null); } } },
+    pendente && {
+      chave: 'rascunho', fixa: true, icone: 'create-outline', titulo: 'Lançamento em andamento', detalhe: descreverRascunho(pendente), aoTocar: () => router.push('/lancamento'),
+      resposta: { titulo: 'Descartar', perigo: true, dar: async () => { if (await querDescartar(pendente)) { rascunho.descartar(); setPendente(null); } } },
     },
     doBanco.problema && {
       chave: 'problema', fixa: true, icone: 'alert-circle-outline', titulo: 'O banco precisa de atenção', detalhe: doBanco.problema, alerta: true, aoTocar: () => router.push('/pluggy'),
     },
-    paraConferir > 0 && {
-      chave: 'banco', icone: 'business-outline', titulo: `${paraConferir} do banco para conferir`,
-      detalhe: `${paraConferir === 1 ? 'Pode' : 'Podem'} mudar ${regra ? 'a sobra' : 'o total'}`, aoTocar: () => router.push('/banco'),
+    doBanco.paraConferir > 0 && {
+      chave: 'banco', icone: 'business-outline', titulo: `${doBanco.paraConferir} do banco para conferir`,
+      detalhe: `${doBanco.paraConferir === 1 ? 'Pode' : 'Podem'} mudar ${regra ? 'a sobra' : 'o total'}`, aoTocar: () => router.push('/banco'),
     },
     // O salário muda a sobra. O vale esquecido pode esperar no "Mais".
-    ...[...aConfirmar].sort((a, b) => Number(caiNaConta(b.entrada)) - Number(caiNaConta(a.entrada))).map((prevista) => perguntaDaEntrada(repo, prevista)),
+    ...[...doBanco.aConfirmar].sort((a, b) => Number(caiNaConta(b.entrada)) - Number(caiNaConta(a.entrada))).map((prevista) => perguntaDaEntrada(repo, prevista)),
     ...investimentos.map(({ id, nome, vencimento, registros }) => vencimento !== null && pedeAtencao(vencimento, acompanhar(registros).valor, agora) && {
       chave: `investimento/${id}`, icone: 'calendar-outline', titulo: descreverVencimento(vencimento, agora),
       detalhe: `${nome}${vencimento < agora ? '. Falta registrar o resgate.' : ''}`, aoTocar: () => router.push({ pathname: '/investimento/[id]', params: { id } }),
@@ -107,12 +95,7 @@ export default function Resumo() {
   const limites = limitesDoResumo(gastos.categorias);
 
   return (
-    <Tela topo rodape={
-      <View style={{ flexDirection: 'row', gap: espaco.p }}>
-        <BotaoDeIcone cheio nome="camera-outline" rotulo="Fotografar a nota" aoTocar={() => void fotografar()} />
-        <View style={{ flex: 1 }}><Botao titulo="Lançar gasto" aoTocar={novo} /></View>
-      </View>
-    }>
+    <Tela topo rodape={<RodapeDeLancar />}>
       {comecando ? (
         <>
           <Texto tipo="titulo">Comece por aqui</Texto>

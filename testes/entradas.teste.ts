@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { aceitar, previstasParaConfirmar, type Candidato } from '@/dados/entradas';
+import { aceitar, previstasParaConfirmar, quantasDoBanco, type Candidato } from '@/dados/entradas';
 import { migrar } from '@/dados/esquema';
 import { partes, resumo } from '@/dados/panorama';
 import { Repositorio } from '@/dados/repositorio';
@@ -83,11 +83,20 @@ describe('o que entrou na conta', () => {
 });
 
 describe('o salário', () => {
+  it('o que o banco já mostra tem a própria pergunta, e não conta de novo entre as para conferir', async () => {
+    await salario();
+    await receber([entrou({ descricao: 'SALARIO', valor: 512345, data: '2026-12-15' }), saiu({ descricao: 'PADARIA', valor: 1000 })]);
+    expect((await previstasParaConfirmar(repo, HOJE)).map((p) => p.noBanco?.valor)).toEqual([512345]);
+    expect([await repo.quantasParaConferir(), await quantasDoBanco(repo, await previstasParaConfirmar(repo, HOJE))]).toEqual([2, 1]);
+    await dizerQueE((await novas()).find((c) => c.valor === 512345)!);
+    expect([await repo.quantasParaConferir(), await quantasDoBanco(repo, await previstasParaConfirmar(repo, HOJE))]).toEqual([1, 1]);
+  });
+
   it('o banco mostra outro valor, adiantado e em outra conta: confirma o mês, e não soma ao lado do previsto', async () => {
     await salario();
     await receber([entrou({ descricao: 'TED EMPRESA XYZ', valor: 512345, data: '2026-12-13' })], 'c2');
     const [vindo] = await novas();
-    expect([opcoes(vindo), vindo!.duvida]).toEqual([['Salário 2026-12'], 'Pode ser Salário, que o app já espera. Se for, toque em É este.']);
+    expect([opcoes(vindo), vindo!.duvida]).toEqual([['Salário 2026-12'], 'É Salário? R$\u00a05.000,00 previstos para 15/12.']);
     expect((await previstasParaConfirmar(repo, HOJE)).map((p) => [p.mes, p.noBanco?.valor])).toEqual([['2026-12', 512345]]);
     await dizerQueE(vindo!);
     expect(await contas()).toMatchObject({ entra: 512345 });
@@ -112,7 +121,7 @@ describe('o salário', () => {
     expect((await doBanco()).map((c) => c.situacao)).toEqual(['lancada']);
     await receber([entrou({ descricao: 'SISPAG SALARIO', valor: 498732, data: '2026-12-15' })]);
     const [vindo] = await novas();
-    expect([vindo!.duvida, vindo!.parecidos.map((l) => l.descricao)]).toEqual(['Pode ser Salário, que você já confirmou. Se for, toque em É este, e fica o valor do banco.', ['Salário']]);
+    expect([vindo!.duvida, vindo!.parecidos.map((l) => l.descricao)]).toEqual(['É Salário, que você já confirmou? R$\u00a05.000,00 em 18/12. Se for, fica o valor do banco.', ['Salário']]);
     await repo.ligarCompra(vindo!.id, vindo!.parecidos[0]!.id);
     expect(await contas()).toMatchObject({ entra: 498732 });
   });
@@ -141,7 +150,7 @@ describe('o salário', () => {
   it('o que veio de outra conta e se parece com um já lançado: a pergunta é sobre ele', async () => {
     await repo.criarLancamento({ tipo: 'receita', descricao: 'Salário', valor: 490000, data: '2026-12-15', meioId: conta, categoriaId: null, parcelas: 1, ajusteFatura: 0 });
     await receber([entrou({ descricao: 'TED', valor: 490000, data: '2026-12-17', motivo: 'propria' })]);
-    expect((await novas()).map((c) => [c.duvida, c.parecidos.length])).toEqual([['Pode ser um que você já lançou. Se for, toque em É este.', 1]]);
+    expect((await novas()).map((c) => [c.duvida, c.parecidos.length])).toEqual([['Você já lançou este valor? Salário, R$\u00a04.900,00 em 15/12, Conta.', 1]]);
   });
 
   it('na conta que o banco mostra, o Resumo espera o dinheiro aparecer, mas não para sempre', async () => {
@@ -185,7 +194,7 @@ describe('a parte de alguém no cartão', () => {
     await gastou(32000, '2026-11-20');
     await receber([entrou({ descricao: 'PIX TRANSF ANA PAU20/12', valor: 32000 })]);
     const [pix] = await novas();
-    expect([opcoes(pix), pix!.duvida]).toEqual([['Ana: Faltam R$ 320,00 em dezembro'], 'Pode ser a parte de Ana no cartão. Se for, toque em É este.']);
+    expect([opcoes(pix), pix!.duvida]).toEqual([['Ana: Faltam R$ 320,00 em dezembro'], 'É a parte de Ana no cartão? Faltam R$\u00a0320,00 em dezembro.']);
     await dizerQueE(pix!);
     expect([await faltas(), await contas()]).toEqual([[['2026-12', 32000, 0]], { entra: 0, sai: 0, sobra: 0 }]);
     expect((await doBanco())[0]).toMatchObject({ situacao: 'fora', parteDe: ana, parteDeNome: 'Ana' });
@@ -366,7 +375,7 @@ describe('a parte de alguém no cartão', () => {
     await gastou(32000, '2026-11-25');
     await repo.criarLancamento({ tipo: 'gasto', descricao: 'Loja', valor: 32000, data: '2026-11-25', meioId: cartao, categoriaId: null, parcelas: 1, ajusteFatura: 0, pessoaId: beto });
     await receber([entrou({ descricao: 'CRED PIX CHAVE', valor: 32000 })]);
-    expect((await novas()).map((c) => [c.candidatos.length, c.duvida])).toEqual([[2, 'Pode ser um destes. Se for, toque em É este.']]);
+    expect((await novas()).map((c) => [c.candidatos.length, c.duvida, c.resposta])).toEqual([[2, 'É um destes?', 'qual']]);
   });
 
   it('de quem ainda não tem compra nenhuma no app, diz por que não abate nada', async () => {
