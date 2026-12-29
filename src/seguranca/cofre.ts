@@ -55,10 +55,10 @@ export class BiometriaInvalidada extends Error {
 export class BiometriaNaoLida extends Error {
   /** A pessoa, ou o próprio Android ao apagar a tela, fechou o pedido. */
   readonly cancelada: boolean;
-  constructor(motivo: string) {
+  constructor(motivo: string, eAgora?: string) {
     super(/lockout/i.test(motivo)
-      ? 'O Android bloqueou a biometria por excesso de tentativas. Entre com a senha.'
-      : 'A biometria não respondeu. Entre com a senha, ou feche o app por completo e abra de novo.');
+      ? `O Android bloqueou a biometria por excesso de tentativas. ${eAgora ?? 'Entre com a senha.'}`
+      : `A biometria não respondeu. ${eAgora ?? 'Entre com a senha, ou feche o app por completo e abra de novo.'}`);
     // 5 é o ERROR_CANCELED do Android, que o expo-secure-store não traduz.
     this.cancelada = /user canceled|\(code: 5\)/i.test(motivo);
   }
@@ -209,7 +209,10 @@ export async function biometriaAtiva(): Promise<boolean> {
 export async function ativarBiometria(senha: string, naFrente: () => boolean): Promise<void> {
   const chave = await lerChave(senha);
   if (!naFrente()) throw new Error('A biometria só pode ser ativada com o app na tela.');
-  await SecureStore.setItemAsync(BIOMETRIA, chave, OPCOES_BIOMETRIA);
+  // Gravar também pede a digital, e a pessoa pode cancelar.
+  await SecureStore.setItemAsync(BIOMETRIA, chave, OPCOES_BIOMETRIA).catch((erro: unknown) => {
+    throw new BiometriaNaoLida(String(erro), 'Espere um pouco e tente de novo.');
+  });
   await SecureStore.setItemAsync(BIOMETRIA_ATIVA, '1');
 }
 
