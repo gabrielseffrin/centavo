@@ -57,6 +57,10 @@ Pessoas, lojas, bancos e valores são inventados.
   </tr>
 </table>
 
+## Instalar
+
+Baixe o APK na [página da última versão](https://github.com/gabrielseffrin/centavo/releases/latest). Precisa de Android 7 ou mais novo, de 64 bits. Ele não se atualiza sozinho: a versão nova entra por cima, sem apagar os dados. Desinstalar antes apaga tudo.
+
 ## Rodar
 
 Precisa do Node 24 (`.nvmrc`).
