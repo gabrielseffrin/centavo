@@ -88,7 +88,9 @@ function PedirChaves({ atual, sobraram, aoGuardar }: { atual?: string; sobraram:
         <Botao titulo="Testar e guardar" aoTocar={guardar} ocupado={ocupado} desativado={!CODIGO.test(clientId.trim()) || clientSecret.trim() === ''} />
       </>
     }>
-      {!atual ? (
+      {sobraram ? (
+        <Texto>Seus bancos vieram no backup, mas as chaves não. No site, gere outra Client Secret. O Client ID é o mesmo.</Texto>
+      ) : !atual ? (
         <>
           <Texto>
             A Pluggy lê seus bancos, e o Centavo traz as compras e os investimentos para você conferir. Nada é lançado sozinho. É opcional.
