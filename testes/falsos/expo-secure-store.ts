@@ -19,17 +19,20 @@ export function reabrirApp() {
 }
 
 let recusa: string | null = null;
-/** O texto com que o Android recusa a próxima leitura com biometria. */
+/** O texto com que o Android recusa o próximo pedido de biometria. */
 export const recusarBiometria = (motivo: string) => { recusa = motivo; };
+function pedirBiometria(o?: Opcoes) {
+  if (!o?.requireAuthentication || !recusa) return;
+  const motivo = recusa;
+  recusa = null;
+  throw new Error(`Could not authenticate the user: ${motivo}`);
+}
 export const getItemAsync = async (chave: string, o?: Opcoes) => {
-  if (o?.requireAuthentication && recusa) {
-    const motivo = recusa;
-    recusa = null;
-    throw new Error(`Could not authenticate the user: ${motivo}`);
-  }
+  pedirBiometria(o);
   return itens.get(nome(chave, o)) ?? null;
 };
 export const setItemAsync = async (chave: string, valor: string, o?: Opcoes) => {
+  pedirBiometria(o);
   itens.set(nome(chave, o), valor);
   gravar();
 };

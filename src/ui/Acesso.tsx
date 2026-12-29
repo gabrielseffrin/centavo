@@ -6,7 +6,7 @@ import { problemaDaSenha } from '@/dominio/senha';
 import { restaurarBackup } from '@/seguranca/backup';
 import {
   abrirComBiometria, abrirComSenha, aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva,
-  BiometriaInvalidada, BiometriaNaoLida, criarCofre, esperaParaTentar,
+  BiometriaInvalidada, BiometriaNaoLida, criarCofre, esperaParaTentar, SenhaIncorreta,
 } from '@/seguranca/cofre';
 import { useSessao } from '@/seguranca/Sessao';
 import { SimboloDaEntrada } from './Abertura';
@@ -97,6 +97,7 @@ function Entrar() {
   /** A biometria já foi aceita, e os dados estão abrindo. */
   const [abrindo, setAbrindo] = useState(false);
   const [espera, setEspera] = useState(0);
+  const [errou, setErrou] = useState(false);
   const jaPediu = useRef(false);
   const emCurso = useRef(false);
 
@@ -145,6 +146,7 @@ function Entrar() {
       abrir(await abrirComSenha(senha), antes);
     } catch (e) {
       setErro(mensagemDe(e));
+      if (e instanceof SenhaIncorreta) setErrou(true);
       setSenha('');
       setEspera(await esperaParaTentar());
       setOcupado(false);
@@ -161,6 +163,11 @@ function Entrar() {
         <Botao titulo="Entrar" aoTocar={entrar} ocupado={ocupado} desativado={senha === '' || espera > 0 || abrindo} />
         {comBiometria ? <Botao titulo="Usar biometria" tipo="vazado" aoTocar={usarBiometria} desativado={ocupado || abrindo} /> : null}
       </View>
+      {errou || espera > 0 ? (
+        <Texto tipo="nota" cor="suave">
+          {`Esqueceu a senha? ${comBiometria ? 'Entre com a biometria e faça um backup. Depois,' : 'Ninguém a recupera. Se você tem um backup,'} limpe os dados do Centavo nos ajustes do Android e restaure.`}
+        </Texto>
+      ) : null}
     </Tela>
   );
 }
@@ -187,6 +194,8 @@ function ChavesPerdidas({ aoRestaurar }: { aoRestaurar: () => void }) {
 function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
   const { abrir, saidas } = useSessao();
   const [arquivo, setArquivo] = useState<{ uri: string; nome: string } | null>(null);
+  const [ilegivel, setIlegivel] = useState(false);
+  const escolhendo = useRef(false);
   const [senhaDoBackup, setSenhaDoBackup] = useState('');
   const [senha, setSenha] = useState('');
   const [confirmacao, setConfirmacao] = useState('');
@@ -194,9 +203,20 @@ function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
   const [ocupado, setOcupado] = useState(false);
 
   async function escolher() {
-    const escolha = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
-    const item = escolha.assets?.[0];
-    if (item) setArquivo({ uri: item.uri, nome: item.name });
+    // Com o seletor já aberto, um segundo toque é recusado, e isso não quer dizer que o arquivo é ilegível.
+    if (escolhendo.current) return;
+    escolhendo.current = true;
+    setIlegivel(false);
+    try {
+      const escolha = await getDocumentAsync({ type: '*/*', copyToCacheDirectory: true });
+      const item = escolha.assets?.[0];
+      if (item) setArquivo({ uri: item.uri, nome: item.name });
+    } catch {
+      setArquivo(null);
+      setIlegivel(true);
+    } finally {
+      escolhendo.current = false;
+    }
   }
 
   async function restaurar() {
@@ -218,6 +238,11 @@ function Restaurar({ aoVoltar }: { aoVoltar: () => void }) {
     <Tela topo>
       <Cabecalho titulo="Restaurar backup" texto="Escolha o arquivo .centavo que você guardou e digite a senha dele." />
       <Botao titulo={arquivo ? arquivo.nome : 'Escolher arquivo'} tipo="vazado" aoTocar={escolher} desativado={ocupado} />
+      {ilegivel ? (
+        <Texto tipo="nota" cor="alerta" accessibilityLiveRegion="polite">
+          Não deu para ler este arquivo. Se ele está no Drive, baixe para o celular e tente de novo.
+        </Texto>
+      ) : null}
       <View style={{ gap: espaco.m }}>
         <CampoDeSenha rotulo="Senha do backup" value={senhaDoBackup} onChangeText={setSenhaDoBackup} />
         <CampoDeSenhaNova rotulo="Nova senha do Centavo neste aparelho" value={senha} onChangeText={setSenha} />

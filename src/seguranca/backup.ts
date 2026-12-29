@@ -1,4 +1,4 @@
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { noArquivo } from '@/dados/backupFeito';
 import type { Banco } from '@/dados/banco';
 import { VERSAO_DO_ESQUEMA, versaoDoBanco } from '@/dados/esquema';
@@ -81,8 +81,13 @@ async function copiar(banco: Banco, senha: string): Promise<File> {
   return arquivo;
 }
 
-/** O arquivo compartilhado fica no cache até outro app terminar de lê-lo. */
+/**
+ * O arquivo compartilhado fica no cache até outro app terminar de lê-lo, e a cópia do escolhido para restaurar, até os
+ * dados abrirem. Nenhuma das duas depende do Keystore: só a senha do backup as protege.
+ */
 export function limparBackupsTemporarios(): void {
+  const escolhidos = new Directory(Paths.cache, 'DocumentPicker');
+  if (escolhidos.exists) escolhidos.delete();
   for (const item of Paths.cache.list()) {
     if (item instanceof File && item.name.endsWith(EXTENSAO)) item.delete();
   }

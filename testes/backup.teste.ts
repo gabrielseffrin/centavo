@@ -10,7 +10,7 @@ import { Repositorio } from '@/dados/repositorio';
 import { hoje } from '@/dominio/datas';
 import { agrupar } from '@/dominio/comprasDoBanco';
 import { acompanhar } from '@/dominio/investimento';
-import { File, Paths } from './falsos/expo-file-system';
+import { Directory, File, Paths } from './falsos/expo-file-system';
 import { esvaziar } from './falsos/expo-secure-store';
 import { temSQLCipher } from './falsos/expo-sqlite';
 
@@ -79,7 +79,12 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     await expect(restaurarBackup(arquivo, 'senha errada', 'senha nova')).rejects.toBeInstanceOf(BackupIlegivel);
     expect(await cofre.estadoDoCofre()).toBe('novo');
 
-    const volta = new Repositorio(await restaurarBackup(arquivo, "x'00' senha do backup", 'senha nova'));
+    // O seletor do Android entrega uma cópia, em uma pasta só dele.
+    const doSeletor = new Directory(Paths.cache, 'DocumentPicker');
+    doSeletor.create();
+    const escolhido = new File(doSeletor, 'escolhido.centavo');
+    arquivo.copySync(escolhido as never);
+    const volta = new Repositorio(await restaurarBackup(escolhido as never, "x'00' senha do backup", 'senha nova'));
     // O arquivo que a pessoa acabou de abrir é o backup que ela tem.
     expect(await lerBackupFeito(volta)).toEqual({ ultimo: hoje(), porConfirmar: null });
     expect(await volta.totalDaFatura(cartao, '2027-01')).toBe(30001);
@@ -104,7 +109,7 @@ describe.skipIf(!temSQLCipher)('backup com SQLCipher real', () => {
     await reaberto.fechar();
 
     limparBackupsTemporarios();
-    expect(arquivo.exists).toBe(false);
+    expect([arquivo.exists, escolhido.exists, doSeletor.exists]).toEqual([false, false, false]);
   });
 
   it('recusa um arquivo qualquer sem estragar o que existe', async () => {

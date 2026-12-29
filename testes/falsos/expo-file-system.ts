@@ -37,6 +37,7 @@ class Caminho {
 }
 
 export class Directory extends Caminho {
+  delete() { this.exigirPermissao(); fs.rmSync(this.caminho, { recursive: true }); }
   create({ intermediates = false, idempotent = false } = {}) {
     this.exigirPermissao();
     if (this.exists && idempotent) return;

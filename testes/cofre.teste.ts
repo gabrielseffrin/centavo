@@ -123,6 +123,19 @@ describe.skipIf(!temSQLCipher)('cofre com SQLCipher real', () => {
     expect(await cofre.biometriaAtiva()).toBe(false);
   });
 
+  it('cancelar a digital ao ativar deixa a biometria desligada, sem erro em inglês', async () => {
+    await (await cofre.criarCofre(SENHA)).closeAsync();
+    for (const [motivo, cancelada] of [['User canceled the authentication. Cancelar', true], ['Lockout. Muitas tentativas', false]] as const) {
+      recusarBiometria(motivo);
+      const erro = await cofre.ativarBiometria(SENHA, () => true).catch((e: unknown) => e);
+      expect(erro).toBeInstanceOf(cofre.BiometriaNaoLida);
+      expect(erro).toMatchObject({ cancelada, message: expect.stringMatching(/Espere um pouco e tente de novo\.$/) });
+      expect(await cofre.biometriaAtiva()).toBe(false);
+    }
+    await cofre.ativarBiometria(SENHA, () => true);
+    expect(await cofre.biometriaAtiva()).toBe(true);
+  });
+
   it('separa quem cancelou a biometria de quando ela falha', async () => {
     await (await cofre.criarCofre(SENHA)).closeAsync();
     await cofre.ativarBiometria(SENHA, () => true);

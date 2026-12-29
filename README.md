@@ -71,6 +71,8 @@ Precisa do Node 24 (`.nvmrc`).
 | `npm test` | Roda os testes. Cofre e backup usam o programa `sqlcipher` (`sudo apt install sqlcipher`, ou `SQLCIPHER_BIN`); sem ele, são pulados. |
 | `npm run tipos` | Confere os tipos do app e dos testes. |
 
+Para compilar na nuvem com a sua conta da Expo, crie lá um projeto com o slug `centavo` e troque o ID dele em `app.config.ts` (`projeto`) e em `ferramentas/sem-dados-pessoais.mjs` (`PROJETO_NA_EXPO`). O APK só instala em celulares de 64 bits (arm64).
+
 A cada envio, o GitHub roda tipos, estilo, testes e a trava de dados pessoais, e monta o pacote do app (`.github/workflows/confere.yml`). Ele não usa segredo nenhum, não compila o APK nem publica na Expo.
 
 As três versões têm identificadores diferentes e não compartilham dados. A de uso diário só alcança `api.pluggy.ai`. A de teste também alcança `u.expo.dev` e `assets.eascdn.net`, para se atualizar. A de desenvolvimento não tem essa trava, porque fala com o Metro.

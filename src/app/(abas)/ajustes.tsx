@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, View } from 'react-native';
@@ -5,7 +6,9 @@ import { lerBackupFeito } from '@/dados/backupFeito';
 import { descartarRascunhos } from '@/dados/rascunho';
 import { ehConvenio } from '@/dados/repositorio';
 import { diaCurto } from '@/dominio/datas';
-import { aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva, conferirSenha, desativarBiometria } from '@/seguranca/cofre';
+import {
+  aparelhoTemBiometria, apagarTudo, ativarBiometria, biometriaAtiva, BiometriaNaoLida, conferirSenha, desativarBiometria,
+} from '@/seguranca/cofre';
 import { testarBloqueio } from '@/pluggy/bloqueio';
 import { useConsulta, useSessao } from '@/seguranca/Sessao';
 import { VERSAO_DE_TESTE } from '@/seguranca/versaoDeTeste';
@@ -43,8 +46,12 @@ export default function Ajustes() {
 
   async function comSenha(senha: string) {
     if (pedido === 'biometria') {
-      await ativarBiometria(senha, () => AppState.currentState === 'active');
-      setBiometria(true);
+      try {
+        await ativarBiometria(senha, () => AppState.currentState === 'active');
+        setBiometria(true);
+      } catch (e) {
+        if (!(e instanceof BiometriaNaoLida && e.cancelada)) throw e;
+      }
       setPedido(null);
       return;
     }
@@ -100,7 +107,9 @@ export default function Ajustes() {
         ) : null}
       </Cartela>
       {pedido === 'apagar' ? <PedirSenha key={pedido} motivo={pedido} aoConfirmar={comSenha} aoCancelar={() => setPedido(null)} /> : null}
-      {VERSAO_DE_TESTE ? <Texto tipo="nota" cor="suave">{`App de teste, versão de ${VERSAO_DE_TESTE}`}</Texto> : null}
+      <Texto tipo="nota" cor="suave">
+        {`${Constants.expoConfig?.name} ${Constants.expoConfig?.version}${VERSAO_DE_TESTE ? `, publicado em ${VERSAO_DE_TESTE}` : ''}`}
+      </Texto>
     </Tela>
   );
 }
