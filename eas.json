@@ -9,7 +9,8 @@
     },
     "pessoal": {
       "extends": "base",
-      "android": { "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a" }
+      "android": { "gradleCommand": ":app:assembleRelease -PreactNativeArchitectures=arm64-v8a" },
+      "env": { "APP_VARIANT": "pessoal" }
     },
     "teste": {
       "extends": "pessoal",

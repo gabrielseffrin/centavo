@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { version } from './package.json';
 
 // A versão de uso diário é o padrão e só alcança a Pluggy, que é opcional. As outras duas precisam ser pedidas:
 // APP_VARIANT=dev usa a rede para falar com o Metro;
@@ -29,13 +30,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: sufixo ? `Centavo (${sufixo})` : 'Centavo',
   slug: 'centavo',
   scheme: sufixo ? `centavo-${sufixo}` : 'centavo',
-  version: '0.1.0',
+  version,
   orientation: 'portrait',
   platforms: ['android'],
   icon: './assets/icon.png',
   userInterfaceStyle: 'automatic',
   android: {
     package: sufixo ? `app.centavo.${sufixo}` : 'app.centavo',
+    // Sobe a cada APK: o Android recusa instalar um número menor por cima.
+    versionCode: 2,
     // Sem isto o Android copia os dados do app para o Google Drive do usuário.
     allowBackup: false,
     blockedPermissions: desenvolvimento ? NUNCA_USADAS : PERMISSOES_BLOQUEADAS,
